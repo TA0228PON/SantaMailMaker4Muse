@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<!-- デザイン確認用の静的モック。本番コードではありません。design/UI_DESIGN.md を参照 -->
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&family=Kaisei+Decol:wght@400;700&family=Zen+Maru+Gothic:wght@500;700&family=Fraunces:ital,wght@0,600;1,500&display=swap">
+<style>
+:root{
+  --pine:#1f3d30; --pine-d:#152b22; --pine-l:#2f5d46;
+  --berry:#b3302b; --berry-d:#8e221e;
+  --cream:#f7eedc; --paper:#fbf5e8; --kraft:#cfae7e; --kraft-d:#a9864f;
+  --gold:#c99a3b; --ink:#2c2520; --ink-soft:#6b5d50;
+  --night:#14223a; --night-l:#22385a;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#d9d2c4;font-family:"Zen Maru Gothic",sans-serif;color:var(--ink)}
+.board{display:flex;gap:44px;padding:56px 56px 40px;align-items:flex-start;width:max-content}
+.col{display:flex;flex-direction:column;gap:16px}
+.label{font-family:"Zen Maru Gothic";font-weight:700;font-size:17px;color:#4a4036;letter-spacing:.04em}
+.label small{display:block;font-weight:500;font-size:13px;color:#7a6d60;margin-top:4px;letter-spacing:0}
+.screen{width:390px;height:844px;border-radius:36px;overflow:hidden;position:relative;
+  box-shadow:0 30px 60px -20px rgba(40,30,20,.45),0 0 0 10px #1b1b1b;}
+
+/* ---------- adult desk background ---------- */
+.desk{background:
+   radial-gradient(circle at 20% 10%,rgba(255,255,255,.06) 0 2px,transparent 3px) 0 0/46px 46px,
+   radial-gradient(circle at 70% 60%,rgba(255,255,255,.05) 0 1.5px,transparent 2.5px) 0 0/31px 31px,
+   linear-gradient(180deg,var(--pine) 0%,var(--pine-d) 100%);}
+.top{height:92px;padding:46px 18px 0;display:flex;align-items:center;gap:10px;color:var(--cream)}
+.postmark{width:40px;height:40px;border-radius:50%;border:2px solid var(--gold);display:grid;place-items:center;
+  color:var(--gold);font-family:Fraunces;font-weight:600;font-size:9px;line-height:1;text-align:center;position:relative}
+.postmark::after{content:"";position:absolute;inset:3px;border:1px dashed rgba(201,154,59,.6);border-radius:50%}
+.brand{flex:1;line-height:1.1}
+.brand b{font-family:"Kaisei Decol";font-weight:700;font-size:19px;letter-spacing:.06em;display:block}
+.brand i{font-family:Fraunces;font-style:italic;font-size:11px;color:var(--gold);letter-spacing:.08em}
+.help{width:34px;height:34px;border-radius:50%;border:1.5px solid rgba(247,238,220,.5);display:grid;place-items:center;
+  font-family:Fraunces;font-weight:600;color:var(--cream);font-size:17px}
+.tabs{display:flex;margin:14px 18px 0;gap:6px}
+.tab{flex:1;text-align:center;padding:9px 0 10px;border-radius:12px 12px 0 0;font-weight:700;font-size:14px;
+  color:rgba(247,238,220,.7);background:rgba(0,0,0,.18)}
+.tab.on{background:var(--paper);color:var(--pine)}
+.tab .n{display:inline-block;min-width:18px;height:18px;border-radius:9px;background:var(--berry);color:#fff;font-size:11px;
+  line-height:18px;margin-left:4px;vertical-align:1px}
+.sheet{background:var(--paper);margin:0 18px;border-radius:0 0 18px 18px;padding:16px 16px 18px;position:relative}
+
+/* tags */
+.tags{display:flex;gap:8px;margin-bottom:12px;align-items:center}
+.tags .lead{white-space:nowrap;font-size:12px;color:var(--ink-soft);margin-right:2px}
+.tag{white-space:nowrap;position:relative;background:var(--kraft);color:#3d2d18;font-weight:700;font-size:12.5px;padding:6px 10px 6px 19px;
+  clip-path:polygon(10px 0,100% 0,100% 100%,10px 100%,0 50%);box-shadow:inset 0 -2px 0 rgba(0,0,0,.08)}
+.tag::before{content:"";position:absolute;left:8px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--paper)}
+.tag.on{background:var(--berry);color:#fff}
+
+/* stationery */
+.stationery{position:relative;border-radius:6px;padding:8px;
+  background:repeating-linear-gradient(135deg,var(--berry) 0 9px,var(--paper) 9px 16px,var(--pine-l) 16px 25px,var(--paper) 25px 32px);}
+.stationery .inner{background:#fffaf0;border-radius:3px;padding:14px 14px 10px;position:relative}
+.to{display:flex;justify-content:space-between;align-items:flex-start}
+.to .t{font-size:11px;color:var(--ink-soft);font-weight:700}
+.addr-in{font-family:"Klee One";font-weight:600;font-size:17px;color:var(--ink);border-bottom:1.5px dashed var(--kraft-d);padding:2px 30px 2px 2px;margin-top:2px;display:inline-block}
+.stamp{width:46px;height:56px;background:var(--paper);padding:4px;position:relative;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,radial-gradient(circle 2.6px,transparent 96%,#000) -3.5px -3.5px/7px 7px;
+  mask:linear-gradient(#000 0 0) content-box,radial-gradient(circle 2.6px,transparent 96%,#000) -3.5px -3.5px/7px 7px;transform:rotate(4deg);
+  filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))}
+.stamp .face{width:100%;height:100%;background:var(--pine-l);display:grid;place-items:center;position:relative}
+.stamp .face span{position:absolute;bottom:2px;right:3px;font-family:Fraunces;font-size:8px;color:var(--cream);font-weight:600}
+.lines{font-family:"Klee One";font-size:15px;line-height:30px;color:var(--ink);margin-top:2px;
+  background:repeating-linear-gradient(transparent 0 29px,rgba(47,93,70,.22) 29px 30px);min-height:210px}
+.lines .caret{display:inline-block;width:1.5px;height:17px;background:var(--berry);vertical-align:-3px}
+.meta{display:flex;align-items:center;gap:8px;margin-top:8px}
+.chip{border:1.5px solid var(--pine-l);color:var(--pine);font-weight:700;font-size:12px;border-radius:999px;padding:3px 10px}
+.count{margin-left:auto;font-family:Fraunces;font-weight:600;font-size:13px;color:var(--pine)}
+.count em{font-style:normal;color:var(--ink-soft);font-weight:600}
+.rule{font-size:11.5px;color:var(--ink-soft);margin-top:10px;line-height:1.5}
+.note{margin:10px 2px 0;background:#f3e3a6;padding:9px 12px 9px 34px;font-family:"Klee One";font-weight:600;font-size:12.5px;line-height:1.5;
+  color:#4d3c12;position:relative;transform:rotate(-.8deg);box-shadow:0 3px 6px -3px rgba(0,0,0,.3)}
+.note::before{content:"";position:absolute;left:-6px;top:-7px;width:40px;height:16px;background:rgba(255,255,255,.55);transform:rotate(-20deg)}
+.note svg{position:absolute;left:11px;top:11px}
+
+.send{display:flex;align-items:center;gap:12px;margin:14px 18px 0}
+.btn-post{flex:1;height:60px;border-radius:16px;background:var(--berry);color:#fff;font-weight:700;font-size:18px;
+  display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 4px 0 var(--berry-d),0 10px 20px -8px rgba(0,0,0,.6);letter-spacing:.05em}
+.send-sub{text-align:center;color:rgba(247,238,220,.75);font-size:12px;margin-top:12px}
+
+/* ---------- status screen ---------- */
+.route{background:var(--night);border-radius:14px;padding:14px 14px 14px;color:var(--cream);position:relative;overflow:hidden}
+.route h4{font-family:"Kaisei Decol";font-weight:700;font-size:16px;letter-spacing:.04em}
+.route p{font-size:12px;color:rgba(247,238,220,.8);margin-top:4px}
+.bells{display:flex;gap:7px;margin-top:10px;align-items:center}
+.bells .lbl{margin-left:6px;font-family:Fraunces;font-weight:600;font-size:13px;color:var(--gold)}
+.env-list{margin-top:14px;display:flex;flex-direction:column;gap:10px}
+.env{display:flex;gap:12px;align-items:center;background:#fffaf0;border-radius:12px;padding:10px 12px;border:1px solid #eadfc8}
+.mini-env{width:52px;height:36px;border-radius:3px;background:var(--cream);position:relative;flex:none;border:1px solid #d9c9a8;overflow:hidden}
+.mini-env::before{content:"";position:absolute;left:0;right:0;top:0;height:0;border-left:26px solid transparent;border-right:26px solid transparent;border-top:20px solid #eadcbc}
+.mini-env i{position:absolute;left:50%;top:13px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--berry)}
+.env .txt{flex:1;min-width:0}
+.env .txt b{display:block;font-family:"Klee One";font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.env .txt small{font-size:11px;color:var(--ink-soft)}
+.pm{flex:none;width:62px;height:62px;border-radius:50%;border:2px solid;display:grid;place-items:center;text-align:center;
+  font-weight:700;font-size:12px;line-height:1.15;transform:rotate(-12deg);position:relative}
+.pm::after{content:"";position:absolute;inset:4px;border:1px solid;border-radius:50%;opacity:.55}
+.pm small{display:block;font-family:Fraunces;font-weight:600;font-size:8.5px;letter-spacing:.06em}
+.pm.wait{color:#8a8075;border-color:#8a8075}
+.pm.rec{color:var(--gold);border-color:var(--gold)}
+.pm.done{color:var(--berry);border-color:var(--berry)}
+.listen{display:inline-block;margin-top:5px;font-size:12px;font-weight:700;color:#fff;background:var(--pine-l);padding:4px 10px;border-radius:999px}
+
+/* ---------- check screen ---------- */
+.back{color:rgba(247,238,220,.85);font-size:13px;padding:0 20px;margin-top:4px}
+.done-title{color:var(--cream);font-family:"Kaisei Decol";font-weight:700;font-size:24px;padding:10px 20px 2px;letter-spacing:.04em}
+.done-sub{color:rgba(247,238,220,.75);font-size:13px;padding:0 20px 14px}
+.parcel{margin:8px 18px 0;background:var(--kraft);border-radius:10px;padding:16px;position:relative;
+  background-image:repeating-linear-gradient(90deg,rgba(0,0,0,.025) 0 2px,transparent 2px 5px)}
+.twine{position:absolute;left:0;right:0;top:56%;height:6px;background:repeating-linear-gradient(90deg,#c9c0ad 0 4px,#efe7d6 4px 8px)}
+.twine.v{left:72%;right:auto;top:0;bottom:0;width:6px;height:auto;background:repeating-linear-gradient(0deg,#c9c0ad 0 4px,#efe7d6 4px 8px)}
+.label-card{background:#fffaf0;border-radius:6px;padding:14px 14px 12px;position:relative;z-index:1;box-shadow:0 4px 10px -6px rgba(0,0,0,.4)}
+.label-card .first{font-family:"Klee One";font-weight:600;font-size:15px}
+.wave{display:flex;align-items:center;gap:2px;height:46px;margin:12px 0 6px}
+.wave i{flex:1;background:var(--pine-l);border-radius:2px}
+.wave i.p{background:var(--berry)}
+.player{display:flex;align-items:center;gap:12px}
+.seal-btn{width:54px;height:54px;flex:none;border-radius:50%;background:radial-gradient(circle at 35% 30%,#d5463f,var(--berry) 55%,var(--berry-d));
+  display:grid;place-items:center;box-shadow:0 3px 0 #6e1714,inset 0 0 0 4px rgba(0,0,0,.08)}
+.time{font-family:Fraunces;font-weight:600;font-size:14px;color:var(--ink-soft)}
+.check-list{margin:16px 20px 0;color:var(--cream);font-size:13px;line-height:1.9}
+.cl-h{font-weight:700}
+.sent{list-style:none;margin:6px 0 0 2px;padding:8px 12px;border-left:2px solid rgba(201,154,59,.5);font-family:"Klee One";font-weight:600;font-size:13px;line-height:1.85;color:rgba(247,238,220,.82)}
+.sent li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sent li.cur{color:#f3c969}
+.sent li.cur::before{content:"▶ ";font-size:10px}
+.check-list span{color:var(--gold);margin-right:6px}
+.btn-sec{margin:18px 18px 0;height:48px;border-radius:14px;border:1.5px solid rgba(247,238,220,.5);color:var(--cream);
+  display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:15px}
+.btn-main{margin:12px 18px 0;height:66px;border-radius:16px;background:var(--berry);color:#fff;font-weight:700;font-size:19px;
+  display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 4px 0 var(--berry-d),0 10px 20px -8px rgba(0,0,0,.6)}
+.bottom3{position:absolute;left:0;right:0;bottom:34px}
+.bottom3 .btn-sec{margin-top:0}
+.main-sub{text-align:center;color:rgba(247,238,220,.7);font-size:12px;margin-top:10px}
+
+/* ---------- child: night ---------- */
+.night{background:
+   radial-gradient(circle,rgba(255,255,255,.9) 0 1.4px,transparent 2px) 0 0/57px 63px,
+   radial-gradient(circle,rgba(255,255,255,.6) 0 1px,transparent 1.6px) 20px 30px/41px 37px,
+   radial-gradient(ellipse at 50% 120%,#2b4a72 0%,transparent 60%),
+   linear-gradient(180deg,#0e1a2e 0%,var(--night) 50%,var(--night-l) 100%);color:var(--cream)}
+.hills{position:absolute;left:0;right:0;bottom:0;height:150px}
+.kid-title{text-align:center;padding-top:110px;font-family:"Kaisei Decol";font-weight:700;font-size:27px;line-height:1.45;letter-spacing:.06em;
+  text-shadow:0 2px 0 rgba(0,0,0,.25)}
+.kid-title em{font-style:normal;color:#f3c969}
+.kid-sub{text-align:center;font-family:Fraunces;font-style:italic;font-size:14px;color:var(--gold);margin-top:6px;letter-spacing:.06em}
+.big-env{position:absolute;left:40px;right:40px;top:330px;height:220px;transform:rotate(-3deg)}
+.big-env .body{position:absolute;inset:0;background:var(--cream);border-radius:6px;box-shadow:0 24px 40px -14px rgba(0,0,0,.7);overflow:hidden;
+  background-image:repeating-linear-gradient(135deg,var(--berry) 0 10px,var(--cream) 10px 18px,var(--pine-l) 18px 28px,var(--cream) 28px 36px);}
+.big-env .body::before{content:"";position:absolute;inset:9px;background:var(--cream);border-radius:3px}
+.big-env .flap{position:absolute;left:9px;right:9px;top:9px;height:118px;background:#efe2c4;clip-path:polygon(0 0,100% 0,50% 100%);
+  filter:drop-shadow(0 2px 0 rgba(0,0,0,.08))}
+.big-env .seal{position:absolute;left:50%;top:94px;width:70px;height:70px;margin-left:-35px;border-radius:50%;
+  background:radial-gradient(circle at 36% 30%,#d6483f,var(--berry) 55%,#7c1b17);
+  box-shadow:0 4px 8px rgba(0,0,0,.35),inset 0 0 0 5px rgba(0,0,0,.12);display:grid;place-items:center}
+.big-env .seal::before{content:"";position:absolute;inset:-5px;border-radius:46% 54% 50% 50%/55% 45% 55% 45%;background:inherit;z-index:-1}
+.big-env .addr{position:absolute;left:28px;bottom:26px;font-family:"Klee One";font-weight:600;font-size:16px;color:var(--ink)}
+.big-env .addr small{display:block;font-family:Fraunces;font-style:italic;font-size:11px;color:var(--ink-soft)}
+.big-env .st{position:absolute;right:22px;top:22px}
+.big-env .cancel{position:absolute;right:58px;top:30px;width:66px;height:66px;border-radius:50%;border:2px solid rgba(60,50,40,.55);
+  display:grid;place-items:center;color:rgba(60,50,40,.7);font-family:Fraunces;font-weight:600;font-size:9px;text-align:center;line-height:1.3;transform:rotate(-14deg)}
+.tap{position:absolute;left:0;right:0;top:600px;text-align:center}
+.tap .pill{display:inline-flex;align-items:center;gap:10px;background:rgba(247,238,220,.12);border:1.5px solid rgba(247,238,220,.45);
+  border-radius:999px;padding:12px 22px;font-weight:700;font-size:17px;letter-spacing:.06em}
+.adult-link{position:absolute;right:18px;bottom:22px;font-size:11px;color:rgba(247,238,220,.5);display:flex;gap:5px;align-items:center;z-index:2}
+
+/* ---------- child: letter ---------- */
+.letter{position:absolute;left:18px;right:18px;top:96px;bottom:150px;background:#fffaf0;border-radius:4px;transform:rotate(-1deg);
+  box-shadow:0 30px 50px -18px rgba(0,0,0,.8);padding:22px 22px 18px;color:var(--ink)}
+.letter::before{content:"";position:absolute;inset:8px;border:1.5px solid rgba(179,48,43,.35);border-radius:2px;pointer-events:none}
+.letter .holly{position:absolute;right:10px;top:8px}
+.letter h3{font-family:Fraunces;font-style:italic;font-weight:500;font-size:22px;color:var(--berry)}
+.letter .body{font-family:"Klee One";font-weight:600;font-size:19px;line-height:40px;margin-top:6px;
+  background:repeating-linear-gradient(transparent 0 39px,rgba(47,93,70,.18) 39px 40px)}
+.letter .body .now{background:linear-gradient(transparent 55%,rgba(243,201,105,.6) 55%)}
+.letter .sign{text-align:right;font-family:"Klee One";font-weight:600;font-size:17px;margin-top:6px}
+.letter .sign i{font-family:Fraunces;font-style:italic;font-weight:500;font-size:24px;color:var(--berry);margin-left:6px}
+.kid-player{position:absolute;left:0;right:0;bottom:60px;display:flex;justify-content:center;align-items:center;gap:22px}
+.kid-player .big{width:84px;height:84px;border-radius:50%;background:radial-gradient(circle at 36% 30%,#d6483f,var(--berry) 55%,#7c1b17);
+  display:grid;place-items:center;box-shadow:0 5px 0 #5e1310,0 14px 24px -8px rgba(0,0,0,.7)}
+.kid-player .small{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;font-weight:700;color:rgba(247,238,220,.85)}
+.kid-player .small .c{width:52px;height:52px;border-radius:50%;border:1.5px solid rgba(247,238,220,.5);display:grid;place-items:center}
+</style>
+</head>
+<body>
+
+<!-- reusable svg -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="holly" viewBox="0 0 60 40">
+      <path d="M30 22c-6-10-16-14-26-12 4 3 3 7 7 8-3 2-2 6 1 8 6-4 12-4 18-4z" fill="#2f5d46"/>
+      <path d="M30 22c6-10 16-14 26-12-4 3-3 7-7 8 3 2 2 6-1 8-6-4-12-4-18-4z" fill="#3c7357"/>
+      <circle cx="26" cy="24" r="4.2" fill="#b3302b"/><circle cx="33" cy="25" r="4.2" fill="#c7403a"/><circle cx="29.5" cy="18.5" r="4.2" fill="#a42824"/>
+      <circle cx="28" cy="17.5" r="1.2" fill="#fff" opacity=".5"/>
+    </symbol>
+    <symbol id="tree" viewBox="0 0 30 36">
+      <path d="M15 2l7 9h-3l6 8h-3l6 9H2l6-9H5l6-8H8z" fill="#f7eedc"/><rect x="13" y="28" width="4" height="6" fill="#f7eedc"/>
+      <circle cx="15" cy="3" r="2" fill="#f3c969"/>
+    </symbol>
+    <symbol id="mailbox" viewBox="0 0 28 28">
+      <rect x="5" y="4" width="18" height="16" rx="7" fill="none" stroke="#fff" stroke-width="2.2"/>
+      <path d="M8 11h12" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M14 20v6" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="bell" viewBox="0 0 24 24">
+      <path d="M12 3c-4 0-6 3-6 7v4l-2 3h16l-2-3v-4c0-4-2-7-6-7z"/><circle cx="12" cy="19.5" r="2"/>
+    </symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M8 5l12 7-12 7z" fill="#fff"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4.5" height="14" rx="1" fill="#fff"/><rect x="13.5" y="5" width="4.5" height="14" rx="1" fill="#fff"/></symbol>
+    <symbol id="flake" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none">
+      <path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/><path d="M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"/></g></symbol>
+  </defs>
+</svg>
+
+<div class="board">
+
+<!-- ============ 1. 入力 ============ -->
+<div class="col">
+<div class="label">① てがみを書く（おとな）<small>便箋に書いて、ポストに入れる</small></div>
+<div class="screen desk">
+  <div class="top">
+    <div class="postmark">N.P.<br>POST</div>
+    <div class="brand"><b>北極ゆうびんきょく</b><i>Santa's voice letters</i></div>
+    <div class="help">?</div>
+  </div>
+  <div class="tabs"><div class="tab on">てがみを書く</div><div class="tab">おとどけ状況<span class="n">2</span></div></div>
+  <div class="sheet">
+    <div class="tags"><span class="lead">お手本</span><span class="tag on">クリスマス</span><span class="tag">お誕生日</span><span class="tag">おやすみ</span></div>
+    <div class="stationery"><div class="inner">
+      <div class="to"><div class="t">あて名（よびかた）<div class="addr-in">ゆうと くんへ</div></div>
+        <div class="stamp"><div class="face"><svg width="22" height="26"><use href="#tree"/></svg><span>24</span></div></div></div>
+      <div class="lines">ホウホウホウ！メリークリスマス！<br>今年もいい子にしてたかな？<br>パパとママのお話は、ちゃんと聞けてるかな？<br>欲しかったプレゼントは、ちゃんと用意しておくからね。<br>ホウホウホウ<span class="caret"></span></div>
+      <div class="meta"><span class="chip">6文に分けて読むよ ▾</span><span class="count">98<em> / 200字</em></span></div>
+    </div></div>
+    <div class="rule">「。」「！」「？」と改行で区切って1文ずつ読みます。「、」では区切りません。</div>
+    <div class="note"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8a6a12" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5" stroke-linecap="round"/></svg>住所・電話番号・学校名は書かないでね。名前は呼び方を、ひらがなで。</div>
+  </div>
+  <div class="send"><div class="btn-post"><svg width="26" height="26"><use href="#mailbox"/></svg>ポストに入れる</div></div>
+  <div class="send-sub">サンタさんの録音は 数分〜20分。できたらお知らせします</div>
+</div>
+</div>
+
+<!-- ============ 2. 状況 ============ -->
+<div class="col">
+<div class="label">② おとどけ状況（おとな）<small>待ち時間も楽しく。今どこまで進んだか見える</small></div>
+<div class="screen desk">
+  <div class="top">
+    <div class="postmark">N.P.<br>POST</div>
+    <div class="brand"><b>北極ゆうびんきょく</b><i>Santa's voice letters</i></div>
+    <div class="help">?</div>
+  </div>
+  <div class="tabs"><div class="tab">てがみを書く</div><div class="tab on">おとどけ状況<span class="n">2</span></div></div>
+  <div class="sheet" style="padding-bottom:20px">
+    <div class="route">
+      <svg width="358" height="70" viewBox="0 0 358 70" style="display:block;margin:-4px -4px 4px">
+        <path d="M10 58 C 80 20, 150 64, 220 34 S 330 18, 350 12" fill="none" stroke="rgba(247,238,220,.45)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+        <path d="M10 58 C 80 20, 150 64, 190 44" fill="none" stroke="#f3c969" stroke-width="2.5" stroke-linecap="round"/>
+        <!-- sleigh -->
+        <g transform="translate(178 22) rotate(-14)">
+          <path d="M2 18 h26 c4 0 6-3 6-6" fill="none" stroke="#f3c969" stroke-width="2.2" stroke-linecap="round"/>
+          <path d="M6 16 v-8 h16 l3 -5 v13 z" fill="#b3302b"/>
+          <circle cx="15" cy="4" r="4" fill="#f7eedc"/>
+          <path d="M11 4 l4 -6 l4 6z" fill="#b3302b"/>
+        </g>
+        <g fill="#f7eedc" opacity=".9"><circle cx="300" cy="10" r="1.5"/><circle cx="60" cy="14" r="1.2"/><circle cx="120" cy="8" r="1.4"/><circle cx="250" cy="58" r="1.2"/></g>
+        <g transform="translate(336 2)"><use href="#tree" width="18" height="22"/></g>
+      </svg>
+      <h4>サンタさんが録音中…</h4>
+      <p>「ホウホウホウ！メリークリスマス！…」<br>あと10分くらい。できたらお知らせします</p>
+      <div class="bells">
+        <svg width="20" height="20" fill="#f3c969"><use href="#bell"/></svg>
+        <svg width="20" height="20" fill="#f3c969"><use href="#bell"/></svg>
+        <svg width="20" height="20" fill="#f3c969"><use href="#bell"/></svg>
+        <svg width="20" height="20" fill="rgba(247,238,220,.25)"><use href="#bell"/></svg>
+        <svg width="20" height="20" fill="rgba(247,238,220,.25)"><use href="#bell"/></svg>
+        <svg width="20" height="20" fill="rgba(247,238,220,.25)"><use href="#bell"/></svg>
+        <span class="lbl">3 / 6文</span>
+      </div>
+    </div>
+    <div class="env-list">
+      <div class="env"><div class="mini-env"><i></i></div>
+        <div class="txt"><b>ホウホウホウ！メリークリスマス！</b><small>12/15 20:41 ポストに入れた</small></div>
+        <div class="pm rec"><div><small>REC</small>録音中</div></div></div>
+      <div class="env"><div class="mini-env"><i></i></div>
+        <div class="txt"><b>おたんじょうび おめでとう！</b><small>つぎの順番です</small></div>
+        <div class="pm wait"><div><small>WAIT</small>受付</div></div></div>
+      <div class="env"><div class="mini-env"><i></i></div>
+        <div class="txt"><b>きょうも いちにち がんばったね。</b><small>12/14 21:05 できあがり</small><br><span class="listen">聞いてみる</span></div>
+        <div class="pm done"><div><small>12.14</small>できた</div></div></div>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ============ 3. 確認 ============ -->
+<div class="col">
+<div class="label">③ できあがり確認（おとな）<small>小包を開けて、まず大人が試聴</small></div>
+<div class="screen desk">
+  <div class="top">
+    <div class="postmark">N.P.<br>POST</div>
+    <div class="brand"><b>北極ゆうびんきょく</b><i>Santa's voice letters</i></div>
+    <div class="help">?</div>
+  </div>
+  <div class="back">‹ おとどけ状況</div>
+  <div class="done-title">サンタさんの声が届きました</div>
+  <div class="done-sub">子どもに見せる前に、いちど聞いてみてね</div>
+  <div class="parcel">
+    <div class="twine"></div><div class="twine v"></div>
+    <div class="label-card">
+      <div class="first">ホウホウホウ！メリークリスマス！</div>
+      <div class="wave" id="wave"></div>
+      <div class="player">
+        <div class="seal-btn"><svg width="24" height="24"><use href="#pause"/></svg></div>
+        <div class="time">0:14 <span style="opacity:.5">/ 0:46</span></div>
+        <svg width="54" height="36" style="margin-left:auto"><use href="#holly"/></svg>
+      </div>
+    </div>
+  </div>
+  <div class="check-list">
+    <div class="cl-h"><span>✓</span>6文ぜんぶ、ことばの聞き取りチェック済み</div>
+    <ol class="sent">
+      <li>ホウホウホウ！</li><li>メリークリスマス！</li><li class="cur">今年もいい子にしてたかな？</li>
+      <li>パパとママのお話は、ちゃんと聞けてるかな？</li><li>欲しかったプレゼントは、ちゃんと用意しておくからね。</li><li>ホウホウホウ</li>
+    </ol>
+    <div class="cl-h" style="margin-top:6px"><span>✓</span>声の高さ：やさしめ（いつもの設定）</div>
+  </div>
+  <div class="bottom3"><div class="btn-sec"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f7eedc" stroke-width="2.2" stroke-linecap="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>音声だけ保存する</div>
+  <div class="btn-main">これでOK！手紙を見せる</div>
+  <div class="main-sub">入力画面と履歴はかくれて、封筒の画面になります</div></div>
+</div>
+</div>
+
+<!-- ============ 4. 封筒 ============ -->
+<div class="col">
+<div class="label">④ 封筒が届く（こども）<small>封蝋をタップで開封アニメーション</small></div>
+<div class="screen night">
+  <svg width="390" height="844" style="position:absolute;inset:0" fill="none">
+    <g color="rgba(247,238,220,.55)"><use href="#flake" x="40" y="70" width="18" height="18"/><use href="#flake" x="320" y="120" width="14" height="14"/>
+    <use href="#flake" x="300" y="250" width="20" height="20"/><use href="#flake" x="30" y="280" width="12" height="12"/><use href="#flake" x="200" y="580" width="12" height="12"/></g>
+    <circle cx="322" cy="70" r="22" fill="#f7eedc" opacity=".9"/><circle cx="332" cy="64" r="20" fill="#14223a"/>
+  </svg>
+  <div class="kid-title">サンタさんから<br><em>メール</em>が届いているよ！</div>
+  <div class="kid-sub">from the North Pole</div>
+  <div class="big-env">
+    <div class="body"></div>
+    <div class="flap"></div>
+    <div class="cancel">NORTH POLE<br>12.24<br>2026</div>
+    <div class="st"><div class="stamp" style="width:52px;height:62px"><div class="face"><svg width="26" height="30"><use href="#tree"/></svg><span>24</span></div></div></div>
+    <div class="seal"><svg width="34" height="40"><use href="#tree"/></svg></div>
+    <div class="addr"><small>To</small>ゆうと くんへ</div>
+  </div>
+  <div class="tap"><div class="pill"><svg width="18" height="18" viewBox="0 0 24 24" fill="#f3c969"><path d="M12 2l2.6 6.6L21 9.3l-5 4.4 1.6 6.8L12 17l-5.6 3.5L8 13.7 3 9.3l6.4-.7z"/></svg>ふうとうを タッチしてね</div></div>
+  <svg class="hills" viewBox="0 0 390 150" preserveAspectRatio="none">
+    <path d="M0 70 C 80 30, 160 80, 240 50 S 360 40, 390 60 V150 H0z" fill="#2a4064"/>
+    <path d="M0 100 C 100 70, 200 120, 300 90 S 380 85, 390 95 V150 H0z" fill="#e9eef5"/>
+    <g fill="#1c3050"><path d="M40 75 l10 -28 l10 28z"/><path d="M55 72 l8 -22 l8 22z"/><path d="M330 62 l11 -30 l11 30z"/></g>
+    <g transform="translate(70 92)"><rect x="0" y="10" width="34" height="22" fill="#7c4a2a"/><path d="M-4 12 L17 -4 L38 12z" fill="#e9eef5"/><rect x="12" y="17" width="9" height="9" fill="#f3c969"/></g>
+  </svg>
+  <div class="adult-link" style="color:rgba(30,45,70,.55)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>おとな用（長押し）</div>
+</div>
+</div>
+
+<!-- ============ 5. 手紙 ============ -->
+<div class="col">
+<div class="label">⑤ 手紙とサンタの声（こども）<small>読んでいる文がそっと光る</small></div>
+<div class="screen night">
+  <svg width="390" height="844" style="position:absolute;inset:0" fill="none">
+    <g color="rgba(247,238,220,.5)"><use href="#flake" x="30" y="40" width="16" height="16"/><use href="#flake" x="340" y="50" width="14" height="14"/></g>
+  </svg>
+  <div class="letter">
+    <svg class="holly" width="70" height="46"><use href="#holly"/></svg>
+    <h3>Dear ゆうと</h3>
+    <div class="body">
+      ホウホウホウ！メリークリスマス！<br><span class="now">今年もいい子にしてたかな？</span><br>パパとママのお話は<br>ちゃんと聞けてるかな？<br>欲しかったプレゼントは、<br>ちゃんと用意しておくからね。<br>ホウホウホウ
+    </div>
+    <div class="sign">サンタより<i>Santa</i></div>
+  </div>
+  <div class="kid-player">
+    <div class="small"><div class="c"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f7eedc" stroke-width="2.2" stroke-linecap="round"><path d="M4 12a8 8 0 108-8H7"/><path d="M9 1L6 4l3 3"/></svg></div>さいしょから</div>
+    <div class="big"><svg width="34" height="34"><use href="#pause"/></svg></div>
+    <div class="small" style="visibility:hidden"><div class="c"></div>-</div>
+  </div>
+  <div class="adult-link"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>おとな用（長押し）</div>
+</div>
+</div>
+
+</div>
+<script>
+const w=document.getElementById('wave');let s=7;
+for(let i=0;i<64;i++){s=(s*9301+49297)%233280;const r=s/233280;
+ const env=Math.sin(i/64*Math.PI)*.7+.3;const h=Math.max(8,Math.round((0.25+r*.75)*env*100));
+ const b=document.createElement('i');b.style.height=h+'%';if(i<20)b.className='p';w.appendChild(b);}
+</script>
+</body>
+</html>
