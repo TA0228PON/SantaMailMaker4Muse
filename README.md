@@ -99,15 +99,28 @@ python3.12 -B -m unittest discover -s tests -v
 
 ## ライセンス
 
-- 音声合成エンジン [Irodori-TTS](https://github.com/Aratako/Irodori-TTS)（Aratako氏）は MIT ライセンスです。
-- モデル [Aratako/Irodori-TTS-v5-Small-MF](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF) と
-  codec [Aratako/Semantic-DACVAE-Japanese-32dim](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim) の
-  ライセンスは、各モデルカードで確認してください。
-- 音声認識 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) と
-  モデル [Systran/faster-whisper-medium](https://huggingface.co/Systran/faster-whisper-medium) の
-  ライセンスも各配布元で確認してください。
-- 同梱の `assets/santa-ref.wav.b64` は、このパッケージ用に生成した声の見本です。使う前に `base64 -d assets/santa-ref.wav.b64 > assets/santa-ref.wav` で復元してください。
-  他人の声を無断でクローンする用途には使わないでください。
+このリポジトリには、下記のモデルやコードの本体は含まれていません。導入時に各配布元から取得します。
+
+| 使うもの | ライセンス |
+|---|---|
+| 音声合成エンジン [Irodori-TTS](https://github.com/Aratako/Irodori-TTS)（Aratako氏） | MIT |
+| モデル [Aratako/Irodori-TTS-v5-Small-MF](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF)（元モデル [Irodori-TTS-v5-Small](https://huggingface.co/Aratako/Irodori-TTS-v5-Small)） | MIT |
+| codec [Aratako/Semantic-DACVAE-Japanese-32dim](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim) | MIT |
+| 音声認識 [faster-whisper](https://github.com/SYSTRAN/faster-whisper)（SYSTRAN） | MIT |
+| モデル [Systran/faster-whisper-medium](https://huggingface.co/Systran/faster-whisper-medium) | MIT |
+
+同梱の `assets/santa-ref.wav.b64` は、このパッケージ用に Irodori-TTS で生成した声の見本です。
+使う前に `base64 -d assets/santa-ref.wav.b64 > assets/santa-ref.wav` で復元してください。
+
+### 利用上の制限
+
+Irodori-TTS のモデルカードでは、ライセンスとは別に次の倫理上の制限が定められています。このパッケージを使う場合も従ってください。
+
+- 本人の明確な同意なしに、実在の人（声優、有名人、公人など）の声をクローンしたり、なりすましたりしない。
+- 人をだますことを目的としたディープフェイクや、偽情報を広める音声を作らない。
+- 生成した音声の使い方が、各地域の法令に合っているかは利用者の責任で確認する。
+
+最新の条件は各モデルカードを確認してください。
 
 ## 注意
 
