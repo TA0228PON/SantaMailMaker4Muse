@@ -1,79 +1,89 @@
 #!/usr/bin/env python3
-"""Transcribe WAV files with faster-whisper (Japanese) and print JSON lines.
+"""Transcribe local audio in Japanese with faster-whisper and emit JSON lines."""
 
-Usage:
-  python asr_transcribe.py file1.wav [file2.wav ...]
-
-Environment:
-  ASR_MODEL  Hugging Face model id (default: Systran/faster-whisper-medium)
-
-Run this with the Python of the ASR venv (where faster-whisper is installed).
-"""
+import argparse
+from contextlib import redirect_stdout
 import json
 import os
+from pathlib import Path
+import subprocess
 import sys
-import wave
 
-import numpy as np
-from faster_whisper import WhisperModel
+from santa_generate import JobError, asr_model_path, reading_converter, score, serve_worker
 
 
 def load_wav_16k(path):
-    """Load a WAV file as 16 kHz mono float32 (no ffmpeg dependency)."""
-    with wave.open(path, "rb") as w:
-        n = w.getnframes()
-        ch = w.getnchannels()
-        sw = w.getsampwidth()
-        sr = w.getframerate()
-        raw = w.readframes(n)
-    if sw == 2:
-        audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    elif sw == 4:
-        audio = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
-    elif sw == 1:
-        audio = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128) / 128.0
-    else:
-        raise ValueError(f"unsupported sample width {sw}")
-    if ch > 1:
-        audio = audio.reshape(-1, ch).mean(axis=1)
-    if sr != 16000:
-        target = int(round(len(audio) * 16000 / sr))
-        audio = np.interp(
-            np.linspace(0, len(audio) - 1, target), np.arange(len(audio)), audio
-        ).astype(np.float32)
-    return audio
+    """Decode and resample audio with FFmpeg before passing samples to Whisper."""
+    import numpy as np
+
+    local = Path(path).resolve()
+    if not local.is_file():
+        raise JobError("ASR 用のローカル音声ファイルが見つかりません")
+    try:
+        decoded = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(local), "-map", "0:a:0", "-ac", "1",
+             "-ar", "16000", "-f", "f32le", "pipe:1"],
+            stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise JobError("ffmpeg で ASR 用の音声を読み込めません") from exc
+    if not decoded.stdout:
+        raise JobError("ASR 用の音声にサンプルがありません")
+    return np.frombuffer(decoded.stdout, dtype="<f4")
 
 
-def main():
-    if len(sys.argv) < 2:
-        print("usage: asr_transcribe.py file.wav [...]", file=sys.stderr)
-        return 2
-    model_id = os.environ.get("ASR_MODEL", "Systran/faster-whisper-medium")
-    model = WhisperModel(model_id, device="cpu", compute_type="int8")
-    for path in sys.argv[1:]:
+def initialize(*, for_scoring=False):
+    model_path = asr_model_path()
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    from faster_whisper import WhisperModel
+
+    if for_scoring:
+        reading_converter()
+    model = WhisperModel(str(model_path), device="cpu", compute_type="int8", local_files_only=True)
+
+    def transcribe(request):
+        path = request["path"]
         segments, info = model.transcribe(
-            load_wav_16k(path),
-            language="ja",
-            beam_size=5,
-            vad_filter=False,
+            load_wav_16k(path), language="ja", beam_size=5, vad_filter=True,
             condition_on_previous_text=False,
         )
-        segs = [
+        segments = [
             {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()}
             for s in segments
         ]
-        print(
-            json.dumps(
-                {
-                    "file": path,
-                    "duration": info.duration,
-                    "text": "".join(s["text"] for s in segs),
-                    "segments": segs,
-                },
-                ensure_ascii=False,
-            ),
-            flush=True,
-        )
+        transcript = "".join(segment["text"] for segment in segments)
+        if "expected" in request:
+            return {"score": score(request["expected"], transcript)}
+        return {"file": path, "duration": info.duration, "text": transcript, "segments": segments}
+
+    return transcribe
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--worker", action="store_true", help="標準入出力で JSON Lines を使う")
+    parser.add_argument("paths", nargs="*", metavar="FILE")
+    args = parser.parse_args(argv)
+    if args.worker:
+        if args.paths:
+            parser.error("--worker とファイル引数は併用できません")
+        return serve_worker(lambda: initialize(for_scoring=True))
+    if not args.paths:
+        parser.error("音声ファイルを指定してください")
+    try:
+        with redirect_stdout(sys.stderr):
+            transcribe = initialize()
+        for path in args.paths:
+            with redirect_stdout(sys.stderr):
+                result = transcribe({"path": path})
+            print(json.dumps(result, ensure_ascii=False), flush=True)
+    except JobError as exc:
+        print(f"ERROR 2 {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"ERROR 2 ASR の処理エラー（{type(exc).__name__}）", file=sys.stderr)
+        return 2
     return 0
 
 

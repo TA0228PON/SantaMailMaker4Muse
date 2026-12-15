@@ -5,191 +5,292 @@ description: サンタの声の贈り物。手紙の文章を優しいおじい�
 
 # サンタの声の贈り物 — 導入・実行手順
 
-このファイルは、導入する側のMuse向けの手順書です。
-ユーザーが「入れて」と言ったら、以下を順に実行してください。
-作業ルートは `~/workspace/santa-voice/`（以下 `$SANTA_HOME`）とします。
+Muse への導入手順です。以下は Linux の Bash を想定しています。作業ルートは
+`~/workspace/santa-voice`、パッケージの絶対パスは `$SANTA_PACKAGE` とします。
 
-## 0. 導入の進め方（サイドチャットで見本から相談する）
+## 0. 導入の進め方
 
-サンタの声は家庭ごとに好みが違うため、調整が必要になる前提で進めます。
-ユーザーが何も始めなくても相談できるよう、次の順で進めてください。
+1. 専用のサイドチャット「サンタの声の贈り物」を開き、相談と完了・失敗の通知に使う。
+   最初に「住所・電話番号・学校名など、個人を特定できる情報は入力しないでください。
+   呼び方だけをひらがなで書いてください」と案内する。
+2. 1〜3節の導入確認後、既定の声で短い見本を1本生成する。
+   見本文は「ホウホウホウ！メリークリスマス！今年もいい子にしてたかな？」など。
+3. 声の高さ、速さ、笑い声の感じを聞いてもらう。高さを比較する場合は `--rejoin-only` で
+   半音1つ分 `1.0595`、2つ分 `1.1225`、3つ分 `1.1892` を試せる。
+   `--formant preserved` も聞き比べ、おじいさんらしさを保てるか確認する。
+   速さや話し方の比較は別の作業フォルダで生成し直す。
+4. 合意した設定を `$SANTA_HOME/voice.json` に保存し、サイドチャットで共有する。
+   キューは保存済みの設定を使う。声が決まったら5節のアプリとキューを作る。
 
-1. 専用のサイドチャット「サンタの声の贈り物」を開く（既にあればそこを使う）。
-   以後の相談・生成・完了通知はすべてそのサイドチャットで行う。
-2. 環境構築（1〜3節）が終わったら、アプリを作る前にまず声の見本を1本生成して
-   サイドチャットで聞かせる。見本文は短く、例:
-   「ホウホウホウ！メリークリスマス！今年もいい子にしてたかな？」
-   生成は4節の方式（1文ずつ・ASR照合・半音2つ分ピッチ上げ・-14 LUFS）で行う。
-3. 見本を聞いてもらい、声の高さ・怖くないか・速さ・笑い声の感じを相談する。
-   調整の例: ピッチ上げ幅（半音1つ分 pitch=1.0595 / 2つ分 1.1225 / 3つ分 1.1892）、
-   duration-scale（速さ）、style-captionの言い回し。候補を聞き比べて決める。
-   決まった条件はサイドチャットで明示し、以後の生成すべてに適用する。
-4. 声が決まってからアプリ（5節）と生成キューを作る。
-   生成が完了・失敗したら必ずサイドチャットで通知する。
+## 1. 前提ツールと Irodori-TTS
 
-ユーザーはサイドチャットで見本を聞いて感想を言うだけでよく、
-自分から何かを開始する必要はありません。
-
-**個人情報の注意喚起（必須）**: サイドチャットを開いた最初の案内で、
-「住所・電話番号・学校名など、個人を特定できるものは入力しないでください。
-名前は下の名前や呼び方だけにしてください」と伝えてください。
-アプリのヘルプと入力画面にも同じ注意を短く表示します。
-名前は読み間違えることがあるため、ひらがなで書くよう案内してください。
-
-## 1. Irodori-TTS とモデルの取得
-
-- コード: https://github.com/Aratako/Irodori-TTS （MIT）
-- モデル: Aratako/Irodori-TTS-v5-Small-MF（蒸留版・4ステップ）
-  - `model.safetensors` 約4.78GB、`tokenizer/tokenizer.json`、`tokenizer/tokenizer_config.json`
-- codec: Aratako/Semantic-DACVAE-Japanese-32dim の `weights.pth` 約410MB
-
-**取得は必ず1コマンドで順番に行うこと（並行ダウンロード禁止）。**
-公式の `snapshot_download` や並行取得は接続が大量に発生し、承認カードが
-洪水になる環境があるためです。次の形で1回にまとめてください。
+パッケージのルートで始めます。
 
 ```bash
-mkdir -p ~/workspace/santa-voice/models/irodori-v5-small-mf/tokenizer ~/workspace/santa-voice/models/codec && \
-cd ~/workspace/santa-voice && \
-git clone https://github.com/Aratako/Irodori-TTS.git irodori-tts && \
-curl -L -o models/irodori-v5-small-mf/model.safetensors https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/resolve/main/model.safetensors && \
-curl -L -o models/irodori-v5-small-mf/tokenizer/tokenizer.json https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/resolve/main/tokenizer/tokenizer.json && \
-curl -L -o models/irodori-v5-small-mf/tokenizer/tokenizer_config.json https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/resolve/main/tokenizer/tokenizer_config.json && \
-curl -L -o models/codec/weights.pth https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim/resolve/main/weights.pth && \
-ls -la models/irodori-v5-small-mf models/codec
+export SANTA_PACKAGE="$PWD"
+export SANTA_HOME="$HOME/workspace/santa-voice"
+mkdir -p "$SANTA_HOME"
+df -h "$SANTA_HOME"
 ```
 
-依存関係は uv で入れます（CPU版）。
+モデル、CPU版 PyTorch、Whisper medium、uv のキャッシュに約8〜10GBを使います。
+作業音声の分も含め、10GB以上の空きを確保してください。Git、curl、Python 3.12、
+uv、ffmpeg、flock（キュー用）が必要です。Debian / Ubuntu 系では次のコマンドで
+システムツールを導入できます。uv は [公式の導入手順](https://docs.astral.sh/uv/getting-started/installation/) に従って PATH に追加します。
 
 ```bash
-cd ~/workspace/santa-voice/irodori-tts && uv sync --extra cpu
+sudo apt-get install git curl ffmpeg util-linux
 ```
-
-以降の推論は `uv run --no-sync python infer.py ...` で実行します
-（`--no-sync` を付けないと backend extra が外れて再同期されます）。
-
-注意: 初回実行時に SilentCipher の透かしモデルを取りに行く場合があります。
-取得しなくても生成はでき、透かしなしの音声になります。
-オフラインで回す場合は `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1` を付けます
-（同梱スクリプトは自動で付けます）。
-
-## 2. ASR（音声認識）の導入
-
-生成パートの照合用に faster-whisper medium を入れます。
 
 ```bash
-cd ~/workspace/santa-voice && uv venv asr-venv && \
-uv pip install --python asr-venv/bin/python faster-whisper
+python3.12 --version
+uv --version
+filters="$(ffmpeg -hide_banner -filters)"
+for filter in rubberband loudnorm silenceremove; do
+  grep -qw "$filter" <<< "$filters" || { echo "ffmpeg: $filter がありません" >&2; exit 1; }
+done
+ffmpeg -hide_banner -encoders | grep -w aac
 ```
 
-モデル `Systran/faster-whisper-medium` は初回実行時に取得されます。
-取得も1コマンドで順番に行い、並行ダウンロードはしないでください。
+rubberband がなければ、librubberband を有効にした ffmpeg を導入します。
+torchcodec 用に ffmpeg の共有ライブラリも使える環境を用意します。
 
-## 3. 声の見本と声の条件
+コードは [レビューで確認したコミット](https://github.com/Aratako/Irodori-TTS/commit/671c62b078acc6477662488d12da8e5814029e45) に固定します。
+モデルは [MF版](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/commit/add78d8687cf8b99808ca79adf2212e1c3ee2aa6)、
+[codec](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim/commit/47376ee24834d7a05a48ebabfe3cde29b3c5e214)、
+[Whisper medium](https://huggingface.co/Systran/faster-whisper-medium/commit/08e178d48790749d25932bbc082711ddcfdfbc4f) を固定します。
 
-- まず `base64 -d assets/santa-ref.wav.b64 > assets/santa-ref.wav` で声の見本を復元し、それを `--ref-wav` として全パートに使います。
-  voice-caption は付けません（参照音声と排他）。
-- 声の方向性: 優しいおじいさん。怖い笑い声はNG。
-- style-caption:
-  「優しいおじいさんのように、温かく穏やかに、ゆっくり間を取りながら、怖くない優しい笑い声で、子どもに優しく語りかける」
-- 笑い声の表記は「ホウホウホウ」に統一します（「ホッホッホ」は怖い）。
-  入力文に「ホッホッホ」系があれば、生成用テキストでは置き換えます。
-- 生成後、全体に半音2つ分ピッチ上げ（ffmpeg `rubberband=pitch=1.1225`）と
-  loudnorm `I=-14:TP=-1.5:LRA=11`（-14 LUFS）を1回かけます。
-  そのままの声は少し怖いという評価で決まった条件です。
-
-## 4. 生成方式（同梱スクリプトが実装済み）
-
-`scripts/santa_generate.py` を使います。
+下のブロックをまとめて実行します。モデルは1ファイルずつ順番に取得します。
+中断したら同じブロックを再実行します。大容量ファイルは `.part` から再開します。サイズと公開 SHA256
+（大容量の3ファイル）を照合し、成功したファイルだけを正式名に移します。
+各 SHA256 は配布元の [MF版](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/blob/main/model.safetensors)、
+[codec](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim/blob/main/weights.pth)、
+[Whisper medium](https://huggingface.co/Systran/faster-whisper-medium/blob/main/model.bin) のファイル詳細で確認できます。
 
 ```bash
-SANTA_HOME=~/workspace/santa-voice \
-~/workspace/santa-voice/asr-venv/bin/python scripts/santa_generate.py \
-  --text-file letter.txt --out ~/workspace/santa-voice/out/santa.wav \
-  --work-dir ~/workspace/santa-voice/out/work-<id>
+(
+  set -euo pipefail
+  cd "$SANTA_HOME"
+  if [[ ! -d irodori-tts/.git ]]; then
+    git clone https://github.com/Aratako/Irodori-TTS.git irodori-tts
+  fi
+  git -C irodori-tts checkout --detach 671c62b078acc6477662488d12da8e5814029e45
+
+  verify_model_file() {
+    local file="$1" dest="$2" minimum="$3" sha="$4"
+    [[ -f "$file" ]] && [[ "$(stat -c %s "$file")" -ge "$minimum" ]] || return 1
+    if [[ -n "$sha" ]]; then
+      printf '%s  %s\n' "$sha" "$file" | sha256sum --check --status
+    elif [[ "$dest" == *.json ]]; then
+      python3.12 -m json.tool "$file" >/dev/null
+    fi
+  }
+
+  download() {
+    local url="$1" dest="$2" minimum="$3" sha="${4:-}"
+    local partial="$dest.part"
+    mkdir -p "$(dirname "$dest")"
+    if verify_model_file "$dest" "$dest" "$minimum" "$sha"; then
+      return
+    fi
+    if [[ -z "$sha" ]]; then
+      curl -fL --retry 5 --retry-delay 5 -o "$partial" "$url"
+    elif ! verify_model_file "$partial" "$dest" "$minimum" "$sha"; then
+      curl -fL --retry 5 --retry-delay 5 -C - -o "$partial" "$url"
+    fi
+    if ! verify_model_file "$partial" "$dest" "$minimum" "$sha"; then
+      echo "サイズ・SHA256・JSON の検証に失敗しました: $partial" >&2
+      exit 1
+    fi
+    mv -f "$partial" "$dest"
+  }
+
+  mf=https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/resolve/add78d8687cf8b99808ca79adf2212e1c3ee2aa6
+  codec=https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim/resolve/47376ee24834d7a05a48ebabfe3cde29b3c5e214
+  asr=https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f
+  mf_dir=models/irodori-v5-small-mf
+  asr_dir=models/faster-whisper-medium
+  download "$mf/model.safetensors" "$mf_dir/model.safetensors" 4000000000 \
+    0672748d5bde94c2a177e94a8cc78a3bdb1cc29ec518f57bf48cbd295a308b8f
+  download "$mf/tokenizer/tokenizer.json" "$mf_dir/tokenizer/tokenizer.json" 1000000
+  download "$mf/tokenizer/tokenizer_config.json" "$mf_dir/tokenizer/tokenizer_config.json" 100
+  download "$codec/weights.pth" models/codec/weights.pth 300000000 \
+    db120339c5ee7eca1912cdf29bc612b947a0808e69c3cebfb4936b45a762c1d5
+  download "$asr/config.json" "$asr_dir/config.json" 100
+  download "$asr/model.bin" "$asr_dir/model.bin" 1000000000 \
+    9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae
+  download "$asr/tokenizer.json" "$asr_dir/tokenizer.json" 1000000
+  download "$asr/vocabulary.txt" "$asr_dir/vocabulary.txt" 100000
+)
 ```
 
-方式の要点（実測で確立。変えると品質が落ちます）:
+検証失敗または再開不能のエラーが続く場合は、該当する `.part` を別名に移して再取得します。
 
-- **1文ずつ生成する。** 複数文を1回で生成すると言葉が二重になります
-  （例:「今年もいい子に 今年もいい子にしてたかな」）。
-- 区切りは「。！？」と改行だけ。「、」では切らない。
-  1文20〜30文字が精度が高く、上限40文字。全体は200文字まで
-  （おすすめ150文字前後）。
-- MF版モデル、4ステップ、`--duration-scale 1.25`。
-- パート2以降は直前パート音声を `--continuation-wav`、
-  直前文を `--original-text` として渡す（同じ人が一続きに喋る形になる）。
-- **`--seconds` で長さを固定しない**（速度は揃うが声質が変わる）。
-- 各パートを ASR で書き起こして意図した文と照合し、重複・欠落・
-  主要語の崩れがあれば seed を変えて自動再生成する。
-  完成品全体も書き起こして確認する。
-- つなぎ合わせ: 各パート頭尾の無音をトリミングし、パート間0.4秒・
-  空行境目0.8秒の無音を挟む。最後にピッチ上げ＋loudnormを全体に1回。
-  出力は 48kHz/16bit WAV（192kHzのままだとアプリの上限を超える）。
-- パートは順番に生成し、並行生成しない（CPU競合で全体が遅くなる）。
-- 生成済み候補は work-dir に残るので、再実行で再開できる。
+```bash
+(cd "$SANTA_HOME/irodori-tts" && uv sync --locked --python 3.12 --extra cpu)
+```
+
+生成ワーカーは `uv run --no-sync` で起動します。モデルはローカルパスを使い、
+Hub と Transformers のオフライン設定を有効にします。オフラインで SilentCipher の
+透かしモデルが利用できない場合、上流の動作に従い透かしなしで生成されます。
+
+## 2. ASR の導入と起動確認
+
+Whisper medium の `config.json`、`model.bin`、`tokenizer.json`、`vocabulary.txt`
+は1節で `$SANTA_HOME/models/faster-whisper-medium` に取得済みです。
+`ASR_MODEL` で変更する場合もローカルのモデルフォルダを指定します。
+
+```bash
+uv venv --python 3.12 "$SANTA_HOME/asr-venv"
+uv pip install --python "$SANTA_HOME/asr-venv/bin/python" faster-whisper==1.2.1 pykakasi==2.3.0
+cd "$SANTA_PACKAGE"
+base64 -d assets/santa-ref.wav.b64 > assets/santa-ref.wav
+"$SANTA_HOME/asr-venv/bin/python" scripts/asr_transcribe.py assets/santa-ref.wav
+```
+
+日本語の書き起こしと区間を含む JSON が出れば ASR の導入確認は完了です。
+その後、4節のコマンドで0節の短い見本を生成し、各文と全体の照合が通ることを確認します。
+
+## 3. 声の見本と設定
+
+全パートに `assets/santa-ref.wav` を参照音声として渡します。声の説明には以下の
+style-caption を使います。参照音声と排他の voice-caption は省きます。
+既定では完成した音声全体を半音2つ分高くし、`loudnorm=I=-14:TP=-1.5:LRA=11` を1回かけます。
+設定ファイルがなければ次の値を使い、ファイルの各項目は CLI 引数で上書きできます。
+
+```json
+{
+  "pitch": 1.1225,
+  "formant": "shifted",
+  "duration_scale": 1.25,
+  "style_caption": "優しいおじいさんのように、温かく穏やかに、ゆっくり間を取りながら、怖くない優しい笑い声で、子どもに優しく語りかける",
+  "seed_base": 42
+}
+```
+
+設定の引数は `--pitch`、`--formant`、`--duration-scale`、`--style-caption`、`--seed-base` です。
+高さとフォルマントだけを試す場合は、採用済みの `part*.wav` を使って別名で出力します。
+
+```bash
+python3.12 scripts/santa_generate.py --rejoin-only --work-dir "$SANTA_HOME/out/work-demo" \
+  --pitch 1.1225 --formant preserved --out "$SANTA_HOME/out/demo-preview.wav"
+```
+
+このモードは生成と ASR を省いた聞き比べ用です。キューの完成品には通常の生成を使います。
+
+## 4. 入力チェックと生成
+
+```bash
+python3.12 scripts/santa_generate.py --check --text-file letter.txt
+python3.12 scripts/santa_generate.py --text-file letter.txt \
+  --out "$SANTA_HOME/out/demo.wav" --work-dir "$SANTA_HOME/out/work-demo"
+```
+
+- 入力元は `--text-file`（UTF-8）または `--text`。チェックはモデルや ffmpeg を起動せず
+  `{"sentences":[...],"total":数値,"errors":[...]}` を返す。エラーがある場合の終了コードは2。
+- 「ホッホッホー」などは「ホウホウホウ」に置き換える。各行の前後の空白を除き、
+  置き換え後の文字を数える。全体は改行を除いて200文字まで、分割した1文は40文字まで。
+  「。！？」と半角の「!?」、全角ピリオド「．」、三点リーダー「…」、改行で区切る。
+  連続した文末記号と閉じ括弧は文に含める。「、」は文の途中に残す。
+- MF版4ステップで1文ずつ生成する。2文目からは直前の採用音声と直前の文をそれぞれ
+  continuation と original text に渡す。発話時間は Duration Predictor で決める。
+- 各文を VAD 付きの ASR で書き起こし、カタカナの読みで照合する。類似度0.75以上、
+  長さの比0.70〜1.15を基準に、意図した文より増えた3文字以上の反復も検出する。
+  読みが3文字以下の場合は完全一致で判定する。短い相づちは前後の文と合わせると安定しやすい。
+- 1件の処理中は ASR と TTS のワーカーをそれぞれ再利用する。依頼は順番に処理する。
+  1候補につき推論15分、照合5分を上限とし、タイムアウト時は該当ワーカーを停止する。
+  各ワーカーの起動にもそれぞれ同じ上限がある。候補は `seed_base` から最大6つ。
+- 頭尾の無音を整え、文の間に0.4秒、空行の境目に0.8秒を入れて連結する。
+  48kHz・16bit・モノラル WAV と、共有・ダウンロード用の AAC 128kbps `.m4a` を作る。
+- 連結後の WAV は全文の読みと照合する。類似度0.85以上、長さの比0.85〜1.15、
+  意図より増えた反復がないことを合格基準とする。読みが3文字以下の場合は完全一致。
+  不合格の WAV は作業フォルダの `review.wav` に保存する。
+- `meta.json` に分割済みの文と設定を記録する。同じ入力と設定なら同じ作業フォルダで再開できる。
+  入力や設定を変更する場合は別のフォルダを指定する。省略時は出力名に `-work` を付けた
+  フォルダを使う。終了後、再開や聞き比べが不要になった時点で、処理が停止していることを確認して
+  作業フォルダと投入用テキストを削除する。
+
+既定のファイル配置を変更するには `SANTA_HOME`、`IRODORI_DIR`、`MODEL_PATH`、
+`CODEC_PATH`、`REF_WAV`、`ASR_MODEL`、`ASR_PYTHON`、`UV_BIN` を使います。
+`UV_BIN` の既定は PATH 上の `uv` です。
+
+| 終了コード | 結果 |
+| --- | --- |
+| 0 | WAV と M4A の完成。チェックモードでは入力が有効 |
+| 2 | 入力・環境・実行エラー。標準エラーに1行の理由を出力 |
+| 3 | 文単位の照合に不合格。理由に文番号を含む |
+| 4 | 全体の照合に不合格。確認用 WAV を作業フォルダに保存 |
+
+`log.json` には候補の seed、照合スコア、処理時間などが残ります。
+`meta.json` と WAV を含む作業フォルダは非公開の作業領域に置きます。
 
 ## 5. アプリ仕様
 
-Muse の Space（fullstack）として作ります。
+Muse の fullstack Space として作ります。
 
 ### 入力画面（おとな用）
 
-- スマホ1画面に収まる短いUI。説明文は最小限。
-- 文章入力欄、例文ボタン（「クリスマス／お誕生日／おやすみ」程度の短いボタン）。
-- 「『。』『！』『？』と改行で区切って1文ごとに生成します。『、』では区切りません。」
-  と1行で明記する。
-- 文字数は固定: 1文40文字まで、全体200文字まで。超えたら短い警告を出して送信不可。
-  調整欄は付けない。
-- 文の分け方は通常折りたたんで「N文」ボタンで開く形。
-  上限オーバーのときだけ自動で開いて警告する。
-- ヘルプは別画面（「？ ヘルプ」から開く）。内容: 使い方、生成時間
-  （数分〜20分）、精度が高い書き方（1文20〜30文字、文末は。！？、
-  笑い声はホウホウホウ、全体150文字前後）、音声ダウンロードの説明。
+- 文章入力欄、例文ボタン（クリスマス／お誕生日／おやすみ）、送信ボタンを1画面に置く。
+  入力欄の直下に「住所・電話番号・学校名などは入力しないでください。呼び方はひらがなで」と
+  常に1行で表示する。同じ注意をヘルプにも載せる。
+- 「文末記号と改行で1文ずつ区切ります。読点『、』は文の途中に残ります」と案内する。
+  文字数の上限は1文40文字、全体200文字。笑い声の置き換え後に数え、改行を除く。
+- 入力のたびにデバウンスして、サーバー側から `--check --text-file` を呼ぶ。結果の
+  `sentences` で「N文」と展開時の一覧を表示する。最新の入力に対応する結果だけを使う。
+  `errors` があれば警告と文一覧を開き、送信を止める。送信時もサーバー側で再確認する。
+- ヘルプに1文20〜30文字、全体150文字前後の目安を載せる。「うん。」「はい！」のような
+  2〜3文字の相づちは前後の文と合わせるよう案内する。生成時間の目安とダウンロード方法も載せる。
 
 ### 生成キュー
 
-- 送信で `pending` として保存し、定期処理（10分ごと、古い順に最大2件）が
-  生成して `done` にする。生成は上記スクリプトを使う。
-- **完了・失敗の通知は必須。** 完了したらチャットで通知する
-  （冒頭「🎅 サンタの声ができたよ！」＋文章の冒頭1行＋
-  再生確認・音声ダウンロード・「これでOK！手紙を見せる」ができる旨）。
-  失敗したら理由を通知し、pending のまま残して次回再試行する。
-- 生成は長くかかる。見込み時間を正直に伝え、無言で待たせない。
+- 送信時は `status=pending`、`attempts=0` で保存する。状態は
+  `pending → processing → done / failed` とし、`started_at`、`last_error` も保存する。
+  `processing` はおとな用画面で「生成中」と表示する。
+- 定期処理は10分ごとに起動し、同じ実行ホストの `$SANTA_HOME/queue.lock` に
+  `flock -n` で排他ロックを取る。取れなかった回は終了する。ロックは生成プロセスの
+  終了と結果保存まで保持する。複数ホストで動かす構成では共有ストアの排他リースを使う。
+- ロック取得後、`processing` が90分以上続いている取り残しを回収する。試行が3回に
+  達していれば `failed`、残っていれば `pending` へ戻す。1回につき古い順に1件を選び、
+  トランザクションで `pending` から `processing` に移すと同時に試行回数と開始時刻を記録する。
+  各ジョブに専用の入力ファイル、作業フォルダ、出力名を割り当てる。
+- コード0で両形式の出力が確認できたら `done` にする。コード3・4はその回で
+  `failed` にし、コード4は「要確認」と表示する。文番号や確認用音声はおとな用画面に出す。
+  コード2の一時的な実行エラーは上限3回まで再試行し、入力・設定エラーは `failed` にする。
+  エラー理由を `last_error` に保存する。
+- 最終結果はサイドチャットに通知する。通知本文には手紙の文章を入れず、ジョブの状態と
+  再生確認・ダウンロード・文章の手直しへの導線を載せる。生成中は見込み時間を表示する。
+- おとなが「別の声で作り直す」を選んだ場合は新規ジョブにし、前のジョブの `seed_base`
+  から6以上ずらした値を `--seed-base` で指定する。再試行では同じ seed を使う。
 
 ### おとなの確認画面
 
-- 完成した音声の再生確認、音声だけダウンロード、
-  「これでOK！手紙を見せる」ボタン。
+- WAV の再生、M4A のダウンロード、「これでOK！手紙を見せる」を用意する。
+  手紙を見せる操作は生成が完了したジョブで使う。
 
 ### 封筒画面（こども用）
 
-- 「これでOK！手紙を見せる」を押すと入力・履歴が消え、
-  「サンタさんからメールが届いているよ！」の封筒画面になる。
-- 封筒タップで開封アニメーション（約2.8秒: シールが外れる→フラップが開く→
-  便箋が出て開く）。アニメーション中に再タップしたら即開く。
-- 手紙が開くと本文表示＋サンタの声が再生される。
-- 再生/一時停止、「最初から聞く」、小さく「おとな用画面に戻る」。
+- 「サンタさんからメールが届いているよ！」の封筒だけを表示する。入力欄と履歴はこども用の
+  画面やレスポンスに含めない。「おとな用画面に戻る」は2秒の長押しで確認画面を開き、
+  確認してから戻す。
+- 封筒タップで約2.8秒の開封アニメーションを始める。再タップで即開封する。
+  音声は事前に読み込み、タップのハンドラ内で同期的に `AudioContext.resume()` を呼ぶ。
+  有効になった同じ AudioContext で、開封時に先頭から再生する。
+- `resume()` や再生が拒否された場合、または音声の準備が間に合わなかった場合は、
+  本文に大きな「▶ サンタの声をきく」ボタンを表示する。ボタンのタップ内で
+  `audio.play()` を直接呼び、失敗時は再度タップできる表示にする。再生／一時停止と
+  「最初から聞く」も用意する。iPhone Safari と Android Chrome の実機で初回開封、
+  再タップ、音声の読み込みが遅い場合、再生拒否時のボタンを確認する。
 
-## 6. 失敗の教訓（繰り返さないこと）
+## 6. 生成品質の確認
 
-- **文ごとに独立生成してつなぐと、パートごとに速度が変わって怖くなる。**
-  continuation で一続きに生成すること。
-- **長さ固定（`--seconds`）は声質が変わる。** 速度の均一さより
-  「同じ人が喋っていること」を優先する。
-- **文の途中（「、」など）で切ると切れ目で言葉が被る・崩れる。**
-  ワンセンテンス単位で切る。
-- **複数文を1回で生成すると言葉が二重になる。** 1文ずつ生成し、
-  ASR照合で崩れたパートを作り直す。
-- **「ホッホッホ」は怖い。** 笑い声は「ホウホウホウ」、声は優しいおじいさん、
-  最後に半音2つ分高くする。
-- **長文の一括生成は終わらない**（約180文字で30分以上かかった実測）。
-  必ず文単位に分割する。
-- 音声を直接聞けない場合は、ASRの書き起こしを機械検証として使う。
-  ただし声質・怖さは判定できないので、サンプルはユーザーに聞いてもらう。
+- パートごとに声の速さが変わらないよう、直前の文と音声を continuation に使う。
+- 文の途中や読点で分割すると言葉が被りやすい。「1文ずつ生成し、その文を照合する」
+  流れを維持する。
+- 笑い声は「ホウホウホウ」、声は優しいおじいさん、既定のピッチは半音2つ分上げる。
+  声質や怖さは書き起こしから判断できないため、見本を聞いてもらう。
 
-## ライセンス確認先
-
-- Irodori-TTS コード: MIT（https://github.com/Aratako/Irodori-TTS）
-- モデル: https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF のモデルカード
-- codec: https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim のモデルカード
-- faster-whisper / Systran/faster-whisper-medium: 各配布元
+ライセンスは [Irodori-TTS](https://github.com/Aratako/Irodori-TTS) と
+[MF版](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF)、
+[codec](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim)、
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper)、
+[Whisper medium](https://huggingface.co/Systran/faster-whisper-medium) の各配布元で確認してください。
