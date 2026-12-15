@@ -61,11 +61,10 @@ torchcodec 用に ffmpeg の共有ライブラリも使える環境を用意し�
 [Whisper medium](https://huggingface.co/Systran/faster-whisper-medium/commit/08e178d48790749d25932bbc082711ddcfdfbc4f) を固定します。
 
 下のブロックをまとめて実行します。モデルは1ファイルずつ順番に取得します。
-中断したら同じブロックを再実行します。大容量ファイルは `.part` から再開します。サイズと公開 SHA256
-（大容量の3ファイル）を照合し、成功したファイルだけを正式名に移します。
-各 SHA256 は配布元の [MF版](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/blob/main/model.safetensors)、
-[codec](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim/blob/main/weights.pth)、
-[Whisper medium](https://huggingface.co/Systran/faster-whisper-medium/blob/main/model.bin) のファイル詳細で確認できます。
+中断したら同じブロックを再実行します。大容量ファイルは `.part` から再開します。
+既存ファイルと取得したファイルは、トークナイザーや設定も含めた全8ファイルを
+[SHA-256 マニフェスト](scripts/model-sha256.txt) と照合します。ハッシュが一致した取得ファイルだけを正式名に移します。
+ハッシュは固定版のローカル実ファイルから採取しています。大容量3ファイルは公開値とも一致しています。
 
 ```bash
 (
@@ -77,29 +76,31 @@ torchcodec 用に ffmpeg の共有ライブラリも使える環境を用意し�
   git -C irodori-tts checkout --detach 671c62b078acc6477662488d12da8e5814029e45
 
   verify_model_file() {
-    local file="$1" dest="$2" minimum="$3" sha="$4"
-    [[ -f "$file" ]] && [[ "$(stat -c %s "$file")" -ge "$minimum" ]] || return 1
-    if [[ -n "$sha" ]]; then
-      printf '%s  %s\n' "$sha" "$file" | sha256sum --check --status
-    elif [[ "$dest" == *.json ]]; then
-      python3.12 -m json.tool "$file" >/dev/null
-    fi
+    local file="$1" sha="$2"
+    [[ -f "$file" ]] && printf '%s  %s\n' "$sha" "$file" | sha256sum --check --status
   }
 
   download() {
-    local url="$1" dest="$2" minimum="$3" sha="${4:-}"
-    local partial="$dest.part"
+    local url="$1" dest="$2" mode="${3:-fresh}"
+    local partial="$dest.part" sha
+    sha="$(awk -v dest="$dest" '$2 == dest {print $1}' "$SANTA_PACKAGE/scripts/model-sha256.txt")"
+    if [[ ! "$sha" =~ ^[a-f0-9]{64}$ ]]; then
+      echo "マニフェストの SHA-256 が無効です: $dest" >&2
+      exit 1
+    fi
     mkdir -p "$(dirname "$dest")"
-    if verify_model_file "$dest" "$dest" "$minimum" "$sha"; then
+    if verify_model_file "$dest" "$sha"; then
       return
     fi
-    if [[ -z "$sha" ]]; then
-      curl -fL --retry 5 --retry-delay 5 -o "$partial" "$url"
-    elif ! verify_model_file "$partial" "$dest" "$minimum" "$sha"; then
-      curl -fL --retry 5 --retry-delay 5 -C - -o "$partial" "$url"
+    if ! verify_model_file "$partial" "$sha"; then
+      if [[ "$mode" == resume ]]; then
+        curl -fL --retry 5 --retry-delay 5 -C - -o "$partial" "$url"
+      else
+        curl -fL --retry 5 --retry-delay 5 -o "$partial" "$url"
+      fi
     fi
-    if ! verify_model_file "$partial" "$dest" "$minimum" "$sha"; then
-      echo "サイズ・SHA256・JSON の検証に失敗しました: $partial" >&2
+    if ! verify_model_file "$partial" "$sha"; then
+      echo "SHA-256 の検証に失敗しました: $partial" >&2
       exit 1
     fi
     mv -f "$partial" "$dest"
@@ -110,21 +111,19 @@ torchcodec 用に ffmpeg の共有ライブラリも使える環境を用意し�
   asr=https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f
   mf_dir=models/irodori-v5-small-mf
   asr_dir=models/faster-whisper-medium
-  download "$mf/model.safetensors" "$mf_dir/model.safetensors" 4000000000 \
-    0672748d5bde94c2a177e94a8cc78a3bdb1cc29ec518f57bf48cbd295a308b8f
-  download "$mf/tokenizer/tokenizer.json" "$mf_dir/tokenizer/tokenizer.json" 1000000
-  download "$mf/tokenizer/tokenizer_config.json" "$mf_dir/tokenizer/tokenizer_config.json" 100
-  download "$codec/weights.pth" models/codec/weights.pth 300000000 \
-    db120339c5ee7eca1912cdf29bc612b947a0808e69c3cebfb4936b45a762c1d5
-  download "$asr/config.json" "$asr_dir/config.json" 100
-  download "$asr/model.bin" "$asr_dir/model.bin" 1000000000 \
-    9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae
-  download "$asr/tokenizer.json" "$asr_dir/tokenizer.json" 1000000
-  download "$asr/vocabulary.txt" "$asr_dir/vocabulary.txt" 100000
+  download "$mf/model.safetensors" "$mf_dir/model.safetensors" resume
+  download "$mf/tokenizer/tokenizer.json" "$mf_dir/tokenizer/tokenizer.json"
+  download "$mf/tokenizer/tokenizer_config.json" "$mf_dir/tokenizer/tokenizer_config.json"
+  download "$codec/weights.pth" models/codec/weights.pth resume
+  download "$asr/config.json" "$asr_dir/config.json"
+  download "$asr/model.bin" "$asr_dir/model.bin" resume
+  download "$asr/tokenizer.json" "$asr_dir/tokenizer.json"
+  download "$asr/vocabulary.txt" "$asr_dir/vocabulary.txt"
 )
 ```
 
 検証失敗または再開不能のエラーが続く場合は、該当する `.part` を別名に移して再取得します。
+配置済みの全ファイルは `(cd "$SANTA_HOME" && sha256sum --check "$SANTA_PACKAGE/scripts/model-sha256.txt")` で再検証できます。
 
 ```bash
 (cd "$SANTA_HOME/irodori-tts" && uv sync --locked --python 3.12 --extra cpu)
@@ -140,9 +139,19 @@ Whisper medium の `config.json`、`model.bin`、`tokenizer.json`、`vocabulary.
 は1節で `$SANTA_HOME/models/faster-whisper-medium` に取得済みです。
 `ASR_MODEL` で変更する場合もローカルのモデルフォルダを指定します。
 
+最初の導入時に、対象ホストのOS・アーキテクチャと Python 3.12 用の依存ロックを作り、保管します。
+`uv pip compile` は直接依存と推移依存の版および配布物のハッシュを記録します。
+
+```bash
+uv pip compile --python-version 3.12 --generate-hashes \
+  --output-file "$SANTA_HOME/asr-requirements.lock" "$SANTA_PACKAGE/scripts/asr-requirements.in"
+```
+
+再導入や同じ構成の別ホストへの導入でも同じロックを使います。Python や対象プラットフォーム、依存を変更するときはロックを作り直し、起動確認を行います。
+
 ```bash
 uv venv --python 3.12 "$SANTA_HOME/asr-venv"
-uv pip install --python "$SANTA_HOME/asr-venv/bin/python" faster-whisper==1.2.1 pykakasi==2.3.0
+uv pip sync --require-hashes --python "$SANTA_HOME/asr-venv/bin/python" "$SANTA_HOME/asr-requirements.lock"
 cd "$SANTA_PACKAGE"
 base64 -d assets/santa-ref.wav.b64 > assets/santa-ref.wav
 "$SANTA_HOME/asr-venv/bin/python" scripts/asr_transcribe.py assets/santa-ref.wav
@@ -173,25 +182,31 @@ style-caption を使います。参照音声と排他の voice-caption は省き
 
 ```bash
 python3.12 scripts/santa_generate.py --rejoin-only --work-dir "$SANTA_HOME/out/work-demo" \
-  --pitch 1.1225 --formant preserved --out "$SANTA_HOME/out/demo-preview.wav"
+  --pitch 1.1225 --formant preserved --out "$SANTA_HOME/out/demo.wav" \
+  --preview-out "$SANTA_HOME/out/demo-preview.wav"
 ```
 
-このモードは生成と ASR を省いた聞き比べ用です。キューの完成品には通常の生成を使います。
+このモードは生成と ASR を省いた聞き比べ用です。`--out` に通常生成の基準名を渡し、
+`--preview-out` には異なる基準名を指定します。出力は `demo-preview.previews/<generation>/` に保存されます。
+採用済みパート、`meta.json` の版・文・間隔、`adopted.json` のハッシュを照合します。
+キューの完成品には通常の生成を使います。
 
 ## 4. 入力チェックと生成
 
 ```bash
 python3.12 scripts/santa_generate.py --check --text-file letter.txt
 python3.12 scripts/santa_generate.py --text-file letter.txt \
-  --out "$SANTA_HOME/out/demo.wav" --work-dir "$SANTA_HOME/out/work-demo"
+  --out "$SANTA_HOME/out/demo.wav" --work-dir "$SANTA_HOME/out/work-demo" \
+  --result-json "$SANTA_HOME/out/demo-result.json"
 ```
 
 - 入力元は `--text-file`（UTF-8）または `--text`。チェックはモデルや ffmpeg を起動せず
   `{"sentences":[...],"total":数値,"errors":[...]}` を返す。エラーがある場合の終了コードは2。
 - 「ホッホッホー」などは「ホウホウホウ」に置き換える。各行の前後の空白を除き、
-  置き換え後の文字を数える。全体は改行を除いて200文字まで、分割した1文は40文字まで。
+  置き換え後の文字を数える。全体は改行を除いて200文字・20文まで、分割した1文は40文字まで。
   「。！？」と半角の「!?」、全角ピリオド「．」、三点リーダー「…」、改行で区切る。
   連続した文末記号と閉じ括弧は文に含める。「、」は文の途中に残す。
+  引用直後の結合は「と言った」「って聞いた」など、スクリプトに列挙した伝達表現に限る。
 - MF版4ステップで1文ずつ生成する。2文目からは直前の採用音声と直前の文をそれぞれ
   continuation と original text に渡す。発話時間は Duration Predictor で決める。
 - 各文を VAD 付きの ASR で書き起こし、カタカナの読みで照合する。類似度0.75以上、
@@ -200,11 +215,18 @@ python3.12 scripts/santa_generate.py --text-file letter.txt \
 - 1件の処理中は ASR と TTS のワーカーをそれぞれ再利用する。依頼は順番に処理する。
   1候補につき推論15分、照合5分を上限とし、タイムアウト時は該当ワーカーを停止する。
   各ワーカーの起動にもそれぞれ同じ上限がある。候補は `seed_base` から最大6つ。
+  入力、環境確認、ワーカーの起動、各候補、結合、完成音声の検証まで、ジョブ全体の既定期限は75分。
+  `--timeout-seconds` で変更できる。制限に達したら終了2（`deadline_exceeded`）にし、停止処理と結果の記録を行う。
 - 頭尾の無音を整え、文の間に0.4秒、空行の境目に0.8秒を入れて連結する。
   48kHz・16bit・モノラル WAV と、共有・ダウンロード用の AAC 128kbps `.m4a` を作る。
 - 連結後の WAV は全文の読みと照合する。類似度0.85以上、長さの比0.85〜1.15、
   意図より増えた反復がないことを合格基準とする。読みが3文字以下の場合は完全一致。
   不合格の WAV は作業フォルダの `review.wav` に保存する。
+- `--out demo.wav` の通常生成では `demo.versions/<generation>/` に `demo.wav`、`demo.m4a`、
+  `manifest.json` を保存する。両形式の全音声を ffmpeg でデコードし、元ファイルの SHA-256 を
+  `files.wav.sha256`、`files.m4a.sha256` に記録してから、同じ出力ロック下で世代を一度に確定する。
+  プレビューでも同じ検証を行う。成功時の標準出力は `DONE <generation>` または `PREVIEW <generation>`。
+  アプリは返された世代を使い、再試行・再生成で以前の世代を上書きしない。
 - `meta.json` に分割済みの文と設定を記録する。同じ入力と設定なら同じ作業フォルダで再開できる。
   入力や設定を変更する場合は別のフォルダを指定する。省略時は出力名に `-work` を付けた
   フォルダを使う。終了後、再開や聞き比べが不要になった時点で、処理が停止していることを確認して
@@ -217,10 +239,15 @@ python3.12 scripts/santa_generate.py --text-file letter.txt \
 | 終了コード | 結果 |
 | --- | --- |
 | 0 | WAV と M4A の完成。チェックモードでは入力が有効 |
-| 2 | 入力・環境・実行エラー。標準エラーに1行の理由を出力 |
-| 3 | 文単位の照合に不合格。理由に文番号を含む |
+| 2 | 入力・環境・実行エラー。合格候補がなく未評価候補がある場合は `candidate_incomplete` |
+| 3 | その文の全候補の評価が完了し、すべて不合格（`sentence_quality_failed`） |
 | 4 | 全体の照合に不合格。確認用 WAV を作業フォルダに保存 |
 
+`--result-json` に入出力や作業フォルダから独立した試行ごとのファイルを指定すると、
+引数の解析後に `schema_version`、`mode`、`exit_code`、`reason`、`retryable` を記録します。
+該当する場合は `part`（1始まりの文番号）と `generation`（世代ID）も含みます。
+本文やパスは含めません。`candidate_incomplete` の `retryable` は、未評価の原因に
+通信断やタイムアウトなどの一時的エラーが1件でもあれば `true` です。
 `log.json` には候補の seed、照合スコア、処理時間などが残ります。
 `meta.json` と WAV を含む作業フォルダは非公開の作業領域に置きます。
 
@@ -234,7 +261,7 @@ Muse の fullstack Space として作ります。
   入力欄の直下に「住所・電話番号・学校名などは入力しないでください。呼び方はひらがなで」と
   常に1行で表示する。同じ注意をヘルプにも載せる。
 - 「文末記号と改行で1文ずつ区切ります。読点『、』は文の途中に残ります」と案内する。
-  文字数の上限は1文40文字、全体200文字。笑い声の置き換え後に数え、改行を除く。
+  上限は1文40文字、全体200文字・20文。笑い声の置き換え後に数え、改行を除く。
 - 入力のたびにデバウンスして、サーバー側から `--check --text-file` を呼ぶ。結果の
   `sentences` で「N文」と展開時の一覧を表示する。最新の入力に対応する結果だけを使う。
   `errors` があれば警告と文一覧を開き、送信を止める。送信時もサーバー側で再確認する。
@@ -253,10 +280,12 @@ Muse の fullstack Space として作ります。
   達していれば `failed`、残っていれば `pending` へ戻す。1回につき古い順に1件を選び、
   トランザクションで `pending` から `processing` に移すと同時に試行回数と開始時刻を記録する。
   各ジョブに専用の入力ファイル、作業フォルダ、出力名を割り当てる。
-- コード0で両形式の出力が確認できたら `done` にする。コード3・4はその回で
+- 試行ごとに別の `--result-json` を指定する。プロセスのコード0と結果の `mode=generate`、
+  `generation` を確認し、その世代のマニフェストと両形式のハッシュが一致したら、
+  世代IDを `generated_version` として保存して `done` にする。コード3・4はその回で
   `failed` にし、コード4は「要確認」と表示する。文番号や確認用音声はおとな用画面に出す。
-  コード2の一時的な実行エラーは上限3回まで再試行し、入力・設定エラーは `failed` にする。
-  エラー理由を `last_error` に保存する。
+  コード2は `retryable=true` なら上限3回まで再試行し、`false` なら `failed` にする。
+  結果が読めない試行は完了扱いを避け、取り残し回収と同じ試行上限で扱う。`reason` を `last_error` に保存する。
 - 最終結果はサイドチャットに通知する。通知本文には手紙の文章を入れず、ジョブの状態と
   再生確認・ダウンロード・文章の手直しへの導線を載せる。生成中は見込み時間を表示する。
 - おとなが「別の声で作り直す」を選んだ場合は新規ジョブにし、前のジョブの `seed_base`
@@ -265,10 +294,18 @@ Muse の fullstack Space として作ります。
 ### おとなの確認画面
 
 - WAV の再生、M4A のダウンロード、「これでOK！手紙を見せる」を用意する。
-  手紙を見せる操作は生成が完了したジョブで使う。
+  おとな向けの取得・承認APIは、認証済みの利用者がジョブの所有者であることをサーバーで検証する。
+- 試聴時は `generated_version` を画面に固定する。承認リクエストにその世代IDを送り、
+  サーバーで所有者、ジョブの `done` 状態、対象世代の生成モードとマニフェストを検証する。
+  試聴時の世代IDが現在の `generated_version` と一致したときだけ、`approved_version` にそのIDを設定し、
+  そのジョブの本文スナップショットと一緒にトランザクションで保存する。保存後にこども用の閲覧権限を発行する。
+  生成し直した世代を公開するときは改めて試聴して承認する。
 
 ### 封筒画面（こども用）
 
+- こども用APIは、承認時に発行したジョブと世代に限定された閲覧権限を検証する。本文と WAV・M4A は
+  承認した本文スナップショットと `approved_version` のマニフェストに固定し、以後の生成で切り替えない。
+  世代フォルダは非公開のままにし、対応する承認とハッシュをサーバーで確認してから対象ファイルを配信する。
 - 「サンタさんからメールが届いているよ！」の封筒だけを表示する。入力欄と履歴はこども用の
   画面やレスポンスに含めない。「おとな用画面に戻る」は2秒の長押しで確認画面を開き、
   確認してから戻す。

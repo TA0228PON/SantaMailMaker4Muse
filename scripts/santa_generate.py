@@ -3,8 +3,9 @@
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 import difflib
+import errno
 import fcntl
 from functools import lru_cache
 import hashlib
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import uuid
 import wave
 
 SCRIPT = Path(__file__).resolve()
@@ -37,22 +39,74 @@ ASR_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
 SEED_COUNT = 6
 MAX_SENTENCE = 40
 MAX_TOTAL = 200
+MAX_PARTS = 20
+JOB_TIMEOUT = 75 * 60
 TTS_TIMEOUT = 15 * 60
 ASR_TIMEOUT = 5 * 60
 FFMPEG_TIMEOUT = 120
 STOP = re.compile(r"[。！？!?．…]+(?:[^\S\r\n]*[」』）)】〉》］\]])*")
-QUOTED_PHRASE = re.compile(r"\s*(?:って|など|と|は|が|を|に|へ|で|の|も)")
+QUOTED_PHRASE = re.compile(
+    r"\s*(?:(?:と|って)\s*(?:言った|言いました|言って|思った|思いました|聞いた|聞きました)"
+    r"|と\s*(?:答えた|答えました|尋ねた|尋ねました|叫んだ|叫びました|書いた|書きました))"
+)
 LAUGH = "ホウホウホウ"
+VERSION_SUFFIX = ".versions"
+PREVIEW_SUFFIX = ".previews"
 
 
 class JobError(RuntimeError):
-    def __init__(self, message, code=2):
+    def __init__(self, message, code=2, *, reason="job_error", retryable=False, part=None):
         super().__init__(message)
         self.code = code
+        self.reason = reason
+        self.retryable = retryable
+        self.part = part
 
 
-class WorkerError(RuntimeError):
+class WorkerError(JobError):
     """A worker failed while handling a request."""
+
+    def __init__(self, message, *, reason="worker_error", retryable=False):
+        super().__init__(message, reason=reason, retryable=retryable)
+
+
+@contextmanager
+def job_deadline(seconds):
+    deadline = time.monotonic() + seconds
+
+    def expire(*_):
+        raise JobError("ジョブ全体の期限を超えました", reason="deadline_exceeded", retryable=True)
+
+    def check():
+        if time.monotonic() >= deadline:
+            expire()
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield check
+        check()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def cleanup_actions(*actions):
+    primary = sys.exception()
+    errors = []
+    for action in actions:
+        try:
+            action()
+        except (Exception, KeyboardInterrupt) as exc:
+            errors.append(exc)
+    if errors:
+        if primary is not None:
+            with suppress(OSError):
+                print("WARNING 後始末の一部に失敗しました", file=sys.stderr, flush=True)
+        elif isinstance(errors[0], (JobError, KeyboardInterrupt)):
+            raise errors[0]
+        else:
+            raise JobError("後始末の一部に失敗しました", reason="cleanup_failed") from errors[0]
 
 
 def santa_home():
@@ -91,8 +145,8 @@ def split_lines(lines):
         start = 0
         for end in STOP.finditer(line):
             stop = end.end()
-            # 引用に続く助詞は引用と同じ文に残す。
-            if end.group()[-1] in "」』）)】〉》］]" and QUOTED_PHRASE.match(line, stop):
+            # 引用の直後は、承認済みの伝達表現が続くときだけ結合する。
+            if end.group()[-1] in "」』" and QUOTED_PHRASE.match(line, stop):
                 continue
             sentence = line[start:stop].strip()
             if has_reading(sentence):
@@ -118,6 +172,8 @@ def check_text(text):
     errors = []
     if not parts:
         errors.append("読み上げる文章を入力してください")
+    if len(parts) > MAX_PARTS:
+        errors.append(f"全体が{MAX_PARTS}文を超えています（{len(parts)}文）")
     for index, (sentence, _) in enumerate(parts, 1):
         if len(sentence) > MAX_SENTENCE:
             errors.append(f"{index}文目が{MAX_SENTENCE}文字を超えています（{len(sentence)}文字）")
@@ -172,6 +228,12 @@ def acceptable(result, *, whole=False):
     )
 
 
+def retryable_io(exc):
+    return isinstance(exc, (TimeoutError, ConnectionError, EOFError)) or (
+        isinstance(exc, OSError) and exc.errno in (errno.EAGAIN, errno.EINTR, errno.EIO, errno.ETIMEDOUT)
+    )
+
+
 def serve_worker(initialize):
     """Serve one JSON response per request, with stdout reserved for the protocol."""
     with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as replies:
@@ -181,10 +243,17 @@ def serve_worker(initialize):
         def reply(data):
             print(json.dumps(data, ensure_ascii=False), file=replies, flush=True)
 
+        def reply_error(exc):
+            reply({
+                "ok": False, "error": type(exc).__name__,
+                "reason": exc.reason if isinstance(exc, JobError) else "worker_error",
+                "retryable": exc.retryable if isinstance(exc, JobError) else retryable_io(exc),
+            })
+
         try:
             handle = initialize()
         except Exception as exc:
-            reply({"ok": False, "error": type(exc).__name__})
+            reply_error(exc)
             return 2
         reply({"ok": True})
         for line in sys.stdin:
@@ -192,7 +261,7 @@ def serve_worker(initialize):
                 result = handle(json.loads(line))
                 reply({"ok": True, **result})
             except Exception as exc:
-                reply({"ok": False, "error": type(exc).__name__})
+                reply_error(exc)
     return 0
 
 
@@ -251,9 +320,21 @@ class JsonWorker:
             raise ValueError("invalid worker response")
         if not response["ok"]:
             error = response.get("error", "")
-            reason = error if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", str(error)) else "WorkerError"
-            raise WorkerError(f"{self.label} の処理エラー（{reason}）")
+            detail = error if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", str(error)) else "WorkerError"
+            reason = response.get("reason")
+            if not isinstance(reason, str) or not re.fullmatch(r"[a-z_]{1,40}", reason):
+                reason = "worker_error"
+            raise WorkerError(f"{self.label} の処理エラー（{detail}）", reason=reason,
+                              retryable=response.get("retryable") is True)
         return response
+
+    def connection_error(self, exc):
+        if isinstance(exc, TimeoutError):
+            return WorkerError(f"{self.label} がタイムアウトしました", reason="worker_timeout", retryable=True)
+        if isinstance(exc, ValueError):
+            return WorkerError(f"{self.label} の応答が不正です", reason="worker_protocol")
+        return WorkerError(f"{self.label} との通信に失敗しました", reason="worker_communication",
+                           retryable=retryable_io(exc))
 
     def start(self):
         if self.proc is not None:
@@ -265,40 +346,47 @@ class JsonWorker:
             )
             os.set_blocking(self.proc.stdin.fileno(), False)
             self.exchange()
-        except (OSError, EOFError, ValueError, WorkerError, KeyboardInterrupt) as exc:
-            self.close(force=True)
-            if isinstance(exc, KeyboardInterrupt):
-                raise
-            detail = str(exc) if isinstance(exc, WorkerError) else type(exc).__name__
-            raise JobError(f"{self.label} の起動に失敗しました（{detail}）。SKILL.md の導入手順を確認してください") from exc
+        except (OSError, EOFError, ValueError, WorkerError) as exc:
+            cleanup_actions(lambda: self.close(force=True))
+            error = exc if isinstance(exc, WorkerError) else self.connection_error(exc)
+            raise WorkerError(f"{self.label} の起動に失敗しました（{error}）",
+                              reason=error.reason, retryable=error.retryable) from exc
+        except (JobError, KeyboardInterrupt):
+            cleanup_actions(lambda: self.close(force=True))
+            raise
 
     def request(self, **request):
         self.start()
         try:
             return self.exchange(request)
         except (OSError, EOFError, ValueError) as exc:
-            self.close(force=True)
-            reason = "タイムアウト" if isinstance(exc, TimeoutError) else "ワーカーとの通信エラー"
-            raise WorkerError(f"{self.label} の{reason}") from exc
+            cleanup_actions(lambda: self.close(force=True))
+            raise self.connection_error(exc) from exc
+        except (JobError, KeyboardInterrupt) as exc:
+            if not isinstance(exc, WorkerError):
+                cleanup_actions(lambda: self.close(force=True))
+            raise
 
     def close(self, *, force=False):
         if self.proc is None:
             return
         proc, self.proc = self.proc, None
-        proc.stdin.close()
-        try:
-            if not force:
-                proc.wait(timeout=1)
-                return
-        except subprocess.TimeoutExpired:
-            pass
-        finally:
-            proc.stdout.close()
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.wait(timeout=5)
+
+        def stop():
+            try:
+                if not force:
+                    proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                if force or proc.returncode is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait(timeout=5)
+
+        cleanup_actions(proc.stdin.close, stop, proc.stdout.close)
 
 
 def command_output(command, timeout):
@@ -308,9 +396,11 @@ def command_output(command, timeout):
             text=True, timeout=timeout,
         ).stdout
     except subprocess.TimeoutExpired as exc:
-        raise JobError(f"{Path(command[0]).name} がタイムアウトしました（{timeout}秒）") from exc
+        raise JobError(f"{Path(command[0]).name} がタイムアウトしました（{timeout}秒）",
+                       reason="command_timeout", retryable=True) from exc
     except (OSError, subprocess.CalledProcessError) as exc:
-        raise JobError(f"{Path(command[0]).name} の実行に失敗しました。SKILL.md 1節を確認してください") from exc
+        raise JobError(f"{Path(command[0]).name} の実行に失敗しました。SKILL.md 1節を確認してください",
+                       reason="command_failed", retryable=retryable_io(exc)) from exc
 
 
 def check_ffmpeg():
@@ -354,7 +444,7 @@ def staged_file(path):
     try:
         yield temporary
     finally:
-        temporary.unlink(missing_ok=True)
+        cleanup_actions(lambda: temporary.unlink(missing_ok=True))
 
 
 def write_json(path, data):
@@ -364,19 +454,30 @@ def write_json(path, data):
 
 
 @contextmanager
-def lock_work(work):
-    work.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (work / ".lock").open("a") as lock:
+def lock_directory(directory, *, output=False):
+    if output and directory.is_symlink():
+        raise JobError("出力世代フォルダにシンボリックリンクは使用できません", reason="invalid_output")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = (directory / ".lock").open("a")
+    try:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise JobError("同じ作業フォルダで別の処理が実行中です") from exc
+            area, reason = ("出力名", "output_locked") if output else ("作業フォルダ", "work_locked")
+            raise JobError(f"同じ{area}で別の処理が実行中です", reason=reason, retryable=True) from exc
         yield
+    finally:
+        cleanup_actions(lock.close)
 
 
 def fingerprint(path):
     stat = path.stat()
     return [str(path), stat.st_size, stat.st_mtime_ns]
+
+
+def file_sha256(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def wav_digest(path):
@@ -389,10 +490,30 @@ def wav_digest(path):
             audio.setpos(count - 1)
             if len(audio.readframes(1)) != audio.getsampwidth() * audio.getnchannels():
                 return None
-        with path.open("rb") as source:
-            return hashlib.file_digest(source, "sha256").hexdigest()
+        return file_sha256(path)
     except (OSError, EOFError, wave.Error):
         return None
+
+
+def worker_score(response):
+    result = response.get("score")
+    if (not isinstance(result, dict)
+            or type(result.get("reading_length")) is not int or result["reading_length"] < 0
+            or type(result.get("duplicate")) is not bool
+            or type(result.get("sim")) not in (int, float) or not 0 <= result["sim"] <= 1
+            or type(result.get("len_ratio")) not in (int, float)
+            or not 0 <= result["len_ratio"] <= sys.float_info.max):
+        raise WorkerError("ASR の照合結果が不正です", reason="worker_protocol")
+    return result
+
+
+def candidate_failure(index, candidates):
+    errors = [entry for entry in candidates if "error" in entry]
+    if errors or len(candidates) != SEED_COUNT or any("score" not in entry for entry in candidates):
+        return JobError(f"{index}文目に未評価の候補があります", reason="candidate_incomplete",
+                        retryable=any(entry["retryable"] for entry in errors), part=index)
+    return JobError(f"{index}文目に照合を通過した候補がありません", 3,
+                    reason="sentence_quality_failed", part=index)
 
 
 class Generator:
@@ -439,7 +560,7 @@ class Generator:
             ASR_TIMEOUT, env=dict(env, ASR_MODEL=str(asr_model)),
         )
 
-    def generate_part(self, index, sentence, previous, previous_text):
+    def generate_part(self, index, sentence, previous, previous_text, check_deadline):
         context = wav_digest(previous) if previous is not None else "first"
         if context is None:
             raise JobError("continuation に使う直前の WAV を読み取れません")
@@ -462,11 +583,13 @@ class Generator:
                             original_text=previous_text,
                         )
                         if not wav_digest(temporary):
-                            raise WorkerError("TTS が完全な WAV を返しませんでした")
+                            raise WorkerError("TTS が完全な WAV を返しませんでした", reason="invalid_candidate_wav")
                         os.replace(temporary, candidate)
-                entry["score"] = self.asr.request(path=str(candidate), expected=sentence)["score"]
+                entry["score"] = worker_score(self.asr.request(path=str(candidate), expected=sentence))
             except WorkerError as exc:
-                entry["error"] = str(exc)
+                # ワーカーの後始末で別の例外を保持していた場合も期限を確認する。
+                check_deadline()
+                entry.update(error=exc.reason, retryable=exc.retryable)
                 continue
             if acceptable(entry["score"]):
                 adopted = self.work / f"part{index}.wav"
@@ -509,18 +632,54 @@ def join(parts, work, voice, out):
     )
 
 
-def publish_audio(wav, out):
-    compressed = out.with_suffix(".m4a")
-    with staged_file(compressed) as temporary:
-        command_output(
-            ["ffmpeg", "-y", "-v", "error", "-i", str(wav), "-c:a", "aac", "-b:a", "128k", str(temporary)],
+@contextmanager
+def staged_generation(root):
+    stage = Path(tempfile.mkdtemp(dir=root, prefix=".pending-"))
+
+    def remove_stage():
+        try:
+            shutil.rmtree(stage)
+        except FileNotFoundError:
+            pass
+
+    try:
+        yield stage
+    finally:
+        cleanup_actions(remove_stage)
+
+
+def verify_audio(path):
+    try:
+        decoded = command_output(
+            ["ffmpeg", "-v", "error", "-xerror", "-err_detect", "explode", "-i", str(path),
+             "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "hash", "-hash", "sha256", "-"],
             FFMPEG_TIMEOUT,
-        )
-        os.replace(temporary, compressed)
-        os.replace(wav, out)
+        ).strip()
+    except JobError as exc:
+        if exc.reason == "command_failed" and not exc.retryable:
+            raise JobError("出力音声をデコードできません", reason="invalid_output_audio") from exc
+        raise
+    if not re.fullmatch(r"SHA256=[0-9a-f]{64}", decoded) or decoded == "SHA256=" + hashlib.sha256(b"").hexdigest():
+        raise JobError("出力音声をデコードするとサンプルがありません", reason="invalid_output_audio")
 
 
-def generate_letter(work, voice, parts, out):
+def prepare_audio_pair(wav, generation, *, preview):
+    compressed = wav.with_suffix(".m4a")
+    command_output(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(wav), "-c:a", "aac", "-b:a", "128k", str(compressed)],
+        FFMPEG_TIMEOUT,
+    )
+    files = {}
+    for path in (wav, compressed):
+        verify_audio(path)
+        files[path.suffix[1:]] = {"name": path.name, "sha256": file_sha256(path)}
+    write_json(wav.parent / "manifest.json", {
+        "schema_version": 1, "generation": generation,
+        "mode": "preview" if preview else "generate", "files": files,
+    })
+
+
+def generate_letter(work, voice, parts, out, check_deadline):
     generator = Generator(work, voice)
     meta = {
         "version": 1,
@@ -530,7 +689,7 @@ def generate_letter(work, voice, parts, out):
     }
     meta_path = work / "meta.json"
     if meta_path.exists():
-        if json.loads(meta_path.read_text(encoding="utf-8")) != meta:
+        if read_parts_metadata(meta_path) != meta:
             raise JobError("作業フォルダの文章または設定が異なります。別の --work-dir を指定してください")
     elif any(path.name != ".lock" and not path.match(".meta-*.json") for path in work.iterdir()):
         raise JobError("作業フォルダに対応する meta.json がありません。別の --work-dir を指定してください")
@@ -547,53 +706,155 @@ def generate_letter(work, voice, parts, out):
         # 照合環境の起動も生成前に確かめる。両ワーカーに同時に仕事を送らない。
         generator.asr.start()
         for index, (sentence, gap) in enumerate(parts, 1):
-            adopted, candidates = generator.generate_part(index, sentence, previous, previous_text)
+            adopted, candidates = generator.generate_part(index, sentence, previous, previous_text, check_deadline)
             log["parts"].append({"part": index, "candidates": candidates})
             if adopted is None:
-                if any("score" in entry for entry in candidates):
-                    raise JobError(f"{index}文目に照合を通過した候補がありません", 3)
-                raise JobError(f"{index}文目の生成または照合を実行できません（{candidates[-1]['error']}）")
+                raise candidate_failure(index, candidates)
             accepted.append((adopted, gap))
             previous, previous_text = adopted, sentence
         write_json(adopted_file, [wav_digest(path) for path, _ in accepted])
         generator.tts.close()
-        with staged_file(out) as temporary:
-            join(accepted, work, voice, temporary)
-            result = generator.asr.request(path=str(temporary), expected="\n".join(s for s, _ in parts))
-            log["whole_score"] = result["score"]
-            if not acceptable(result["score"], whole=True):
-                review = work / "review.wav"
-                with staged_file(review) as staged_review:
-                    shutil.copyfile(temporary, staged_review)
-                    os.replace(staged_review, review)
-                raise JobError("完成音声が全体照合に通りません。作業フォルダの review.wav を確認してください", 4)
-            publish_audio(temporary, out)
-    except WorkerError as exc:
-        raise JobError(str(exc)) from exc
+        join(accepted, work, voice, out)
+        result = generator.asr.request(path=str(out), expected="\n".join(s for s, _ in parts))
+        log["whole_score"] = worker_score(result)
+        if not acceptable(log["whole_score"], whole=True):
+            review = work / "review.wav"
+            with staged_file(review) as staged_review:
+                shutil.copyfile(out, staged_review)
+                os.replace(staged_review, review)
+            raise JobError("完成音声が全体照合に通りません。作業フォルダの review.wav を確認してください",
+                           4, reason="whole_quality_failed")
     finally:
-        generator.tts.close()
-        generator.asr.close()
-        log["total_time"] = round(time.monotonic() - start, 1)
-        write_json(work / "log.json", log)
+        def save_log():
+            log["total_time"] = round(time.monotonic() - start, 1)
+            write_json(work / "log.json", log)
+
+        cleanup_actions(generator.tts.close, generator.asr.close, save_log)
+
+
+def read_metadata_file(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise JobError(f"{path.name} を読み取れません", reason="invalid_metadata") from exc
+
+
+def read_parts_metadata(path):
+    meta = read_metadata_file(path)
+    if not isinstance(meta, dict) or type(meta.get("version")) is not int or meta["version"] != 1:
+        raise JobError("meta.json の版が無効です", reason="invalid_metadata")
+    parts = meta.get("parts")
+    if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_PARTS:
+        raise JobError("meta.json の parts の形式または文数が無効です", reason="invalid_metadata")
+    total = 0
+    for index, item in enumerate(parts):
+        if (not isinstance(item, list) or len(item) != 2 or not isinstance(item[0], str)
+                or not 1 <= len(item[0]) <= MAX_SENTENCE or not has_reading(item[0])
+                or type(item[1]) not in (int, float)
+                or item[1] not in ((0.0,) if index == 0 else (0.4, 0.8))):
+            raise JobError("meta.json の文または間隔が無効です", reason="invalid_metadata")
+        total += len(item[0])
+    if total > MAX_TOTAL:
+        raise JobError("meta.json の合計文字数が無効です", reason="invalid_metadata")
+    return meta
 
 
 def rejoin(work, voice, out, parts):
     meta_path = work / "meta.json"
     adopted_file = work / "adopted.json"
     if not meta_path.is_file() or not adopted_file.is_file():
-        raise JobError("再連結に使える採用済みパートがありません")
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        raise JobError("再連結に使える採用済みパートがありません", reason="invalid_metadata")
+    meta = read_parts_metadata(meta_path)
     if parts is not None and [list(part) for part in parts] != meta["parts"]:
         raise JobError("入力文が採用済みパートと一致しません")
     accepted = [
         (work / f"part{index}.wav", gap) for index, (_, gap) in enumerate(meta["parts"], 1)
     ]
     digests = [wav_digest(path) for path, _ in accepted]
-    if not digests or None in digests or digests != json.loads(adopted_file.read_text(encoding="utf-8")):
-        raise JobError("採用済みパートの WAV に不足または変更があります")
-    with staged_file(out) as temporary:
-        join(accepted, work, voice, temporary)
-        publish_audio(temporary, out)
+    if None in digests or digests != read_metadata_file(adopted_file):
+        raise JobError("採用済みパートの WAV に不足または変更があります", reason="invalid_metadata")
+    join(accepted, work, voice, out)
+
+
+def output_base(path):
+    return path.parent.resolve() / path.with_suffix(".wav").name
+
+
+def work_path(args):
+    if args.work_dir is not None:
+        return args.work_dir.resolve()
+    if args.out is not None:
+        out = output_base(args.out)
+        return out.with_name(out.stem + "-work").resolve()
+    return None
+
+
+def in_output_store(path):
+    return any(part.casefold().endswith((VERSION_SUFFIX, PREVIEW_SUFFIX)) for part in path.parts)
+
+
+def result_json_path(args):
+    if args.result_json is None:
+        return None
+    result = args.result_json.resolve()
+    work = work_path(args)
+    protected = [path.resolve() for path in (args.text_file, santa_home() / "voice.json") if path is not None]
+    for path in (args.out, args.preview_out):
+        if path is not None:
+            protected.extend(path.with_suffix(suffix).resolve() for suffix in (".wav", ".m4a"))
+            protected.append(path.resolve())
+    if (result in protected or (work is not None and result.is_relative_to(work))
+            or in_output_store(result) or in_output_store(args.result_json.absolute()) or result.is_dir()):
+        raise JobError("--result-json には入力・出力・作業フォルダと別のファイルを指定してください",
+                       reason="invalid_result_path")
+    return result
+
+
+def build_generation(args, parts, resources, check_deadline):
+    if args.out is None or args.out.suffix.lower() != ".wav":
+        raise JobError("--out に .wav の出力基準名を指定してください", reason="invalid_output")
+    out = output_base(args.out)
+    if args.rejoin_only:
+        if args.work_dir is None or args.preview_out is None or args.preview_out.suffix.lower() != ".wav":
+            raise JobError("--rejoin-only には --work-dir と --preview-out の .wav 指定が必要です",
+                           reason="invalid_output")
+        if any(getattr(args, name) is not None for name in ("duration_scale", "style_caption", "seed_base")):
+            raise JobError("速さ、話し方、seed を変更するときは新しく生成してください", reason="invalid_input")
+        target = output_base(args.preview_out)
+        if target.stem.casefold() == out.stem.casefold():
+            raise JobError("--preview-out は --out と異なる名前にしてください", reason="invalid_output")
+    else:
+        if args.preview_out is not None:
+            raise JobError("--preview-out は --rejoin-only と一緒に指定してください", reason="invalid_output")
+        target = out
+    work = work_path(args)
+    if any(in_output_store(path) for path in (out, target, work)) or any(
+        path.is_relative_to(work) for path in (out, target)
+    ):
+        raise JobError("出力基準名と作業フォルダは、互いに独立した出力世代フォルダ外に指定してください",
+                       reason="invalid_output")
+    suffix = PREVIEW_SUFFIX if args.rejoin_only else VERSION_SUFFIX
+    root = target.with_name(target.stem + suffix)
+    voice = read_voice(args)
+    check_ffmpeg()
+    resources.enter_context(lock_directory(root, output=True))
+    resources.enter_context(lock_directory(work))
+    stage = resources.enter_context(staged_generation(root))
+    staged_wav = stage / target.name
+    generation = uuid.uuid4().hex
+    if args.rejoin_only:
+        rejoin(work, voice, staged_wav, parts)
+    else:
+        generate_letter(work, voice, parts, staged_wav, check_deadline)
+    prepare_audio_pair(staged_wav, generation, preview=args.rejoin_only)
+    return stage, root / generation
+
+
+def timeout_seconds(value):
+    seconds = float(value)
+    if not 0 < seconds <= sys.float_info.max:
+        raise argparse.ArgumentTypeError("期限は正の有限秒数にしてください")
+    return seconds
 
 
 def main(argv=None):
@@ -605,8 +866,12 @@ def main(argv=None):
     mode.add_argument("--check", action="store_true", help="入力の事前確認を JSON で返す")
     mode.add_argument("--rejoin-only", action="store_true", help="採用済みパートで聞き比べ用の音声を作る")
     mode.add_argument("--tts-worker", nargs=2, metavar=("MODEL", "CODEC"), help=argparse.SUPPRESS)
-    parser.add_argument("--out", type=Path, help="出力 .wav（同じ名前の .m4a も生成）")
+    parser.add_argument("--out", type=Path, help="通常出力の .wav 基準名")
+    parser.add_argument("--preview-out", type=Path, help="--rejoin-only 用の別名の .wav 出力基準名")
     parser.add_argument("--work-dir", type=Path, help="作業フォルダ（既定は出力名に -work を付けたフォルダ）")
+    parser.add_argument("--result-json", type=Path, help="終了理由を本文・パスなしの JSON に記録")
+    parser.add_argument("--timeout-seconds", type=timeout_seconds, default=JOB_TIMEOUT,
+                        help="ジョブ全体の期限（秒、既定は4500）")
     parser.add_argument("--pitch", type=float, help="ピッチ倍率")
     parser.add_argument("--formant", choices=("shifted", "preserved"), help="ピッチ補正時のフォルマント")
     parser.add_argument("--duration-scale", type=float, help="発話時間の倍率")
@@ -617,51 +882,60 @@ def main(argv=None):
     if args.tts_worker:
         return tts_worker(*args.tts_worker)
 
-    parts = None
+    report = error = result_path = generation = None
+    mode = "check" if args.check else ("preview" if args.rejoin_only else "generate")
     try:
-        if args.text is not None or args.text_file is not None:
-            text = args.text if args.text is not None else args.text_file.read_text(encoding="utf-8-sig")
-            parts, report = check_text(text)
-        elif not args.rejoin_only:
-            raise JobError("--text または --text-file が必要です")
-        if args.check:
-            print(json.dumps(report, ensure_ascii=False))
-            return 2 if report["errors"] else 0
-        if parts is not None and report["errors"]:
-            raise JobError("。".join(report["errors"]))
-        if args.out is None or args.out.suffix.lower() != ".wav":
-            raise JobError("--out に .wav ファイルを指定してください")
-        if args.rejoin_only and args.work_dir is None:
-            raise JobError("--rejoin-only には --work-dir が必要です")
-        if args.rejoin_only and any(
-            getattr(args, name) is not None for name in ("duration_scale", "style_caption", "seed_base")
-        ):
-            raise JobError("速さ、話し方、seed を変更するときは新しく生成してください")
-        out = args.out.resolve()
-        work = (args.work_dir or out.with_name(out.stem + "-work")).resolve()
-        if out.is_relative_to(work):
-            raise JobError("出力 WAV は作業フォルダの外に指定してください")
-        voice = read_voice(args)
-        check_ffmpeg()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        with lock_work(work):
-            if args.rejoin_only:
-                rejoin(work, voice, out, parts)
-            else:
-                generate_letter(work, voice, parts, out)
-        print("PREVIEW" if args.rejoin_only else "DONE", flush=True)
-        return 0
+        with ExitStack() as resources:
+            with job_deadline(args.timeout_seconds) as check_deadline:
+                result_path = result_json_path(args)
+                if result_path is not None:
+                    result_path.parent.mkdir(parents=True, exist_ok=True)
+                parts = None
+                if args.text is not None or args.text_file is not None:
+                    text = args.text if args.text is not None else args.text_file.read_text(encoding="utf-8-sig")
+                    parts, report = check_text(text)
+                    if report["errors"]:
+                        raise JobError("。".join(report["errors"]), reason="invalid_input")
+                elif not args.rejoin_only:
+                    raise JobError("--text または --text-file が必要です", reason="invalid_input")
+                if not args.check:
+                    stage, destination = build_generation(args, parts, resources, check_deadline)
+            if not args.check:
+                os.rename(stage, destination)
+                generation = destination.name
     except JobError as exc:
-        message, code = str(exc), exc.code
-    except (OSError, ValueError, KeyError, OverflowError) as exc:
-        message, code = f"入力またはローカルファイルを処理できません（{type(exc).__name__}）", 2
+        error = exc
+    except (OSError, ValueError, OverflowError, RuntimeError) as exc:
+        error = JobError(f"入力またはローカルファイルを処理できません（{type(exc).__name__}）",
+                         reason="local_error", retryable=retryable_io(exc))
     except KeyboardInterrupt:
-        message, code = "処理が中断されました", 2
+        error = JobError("処理が中断されました", reason="interrupted", retryable=True)
+
+    if result_path is not None:
+        result = {"schema_version": 1, "mode": mode, "exit_code": error.code if error else 0,
+                  "reason": error.reason if error else "ok", "retryable": error.retryable if error else False}
+        if error is not None and error.part is not None:
+            result["part"] = error.part
+        if generation is not None:
+            result["generation"] = generation
+        try:
+            write_json(result_path, result)
+        except (OSError, JobError, KeyboardInterrupt):
+            if error is None:
+                error = JobError("結果 JSON を保存できません", reason="result_write_failed")
+            else:
+                with suppress(OSError):
+                    print("WARNING 結果 JSON を保存できません", file=sys.stderr, flush=True)
     if args.check:
-        print(json.dumps({"sentences": [], "total": 0, "errors": [message]}, ensure_ascii=False))
+        report = report or {"sentences": [], "total": 0, "errors": []}
+        if error is not None and not report["errors"]:
+            report["errors"].append(str(error))
+        print(json.dumps(report, ensure_ascii=False))
+    elif error is not None:
+        print(f"ERROR {error.code} {error}", file=sys.stderr, flush=True)
     else:
-        print(f"ERROR {code} {message}", file=sys.stderr, flush=True)
-    return code
+        print(f"{'PREVIEW' if args.rejoin_only else 'DONE'} {generation}", flush=True)
+    return error.code if error else 0
 
 
 def stop_on_term(_signal, _frame):

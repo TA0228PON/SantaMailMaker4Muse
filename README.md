@@ -8,7 +8,7 @@
 
 - 大人が文章を入力すると、生成キューに入ります。完了や要確認の結果はサイドチャットで通知します
 - 大人が再生確認してから「これでOK！手紙を見せる」を押すと、
-  「サンタさんからメールが届いているよ！」の封筒画面になる
+  試聴した版が承認され、「サンタさんからメールが届いているよ！」の封筒画面になる
 - 封筒をタップすると手紙が開き、サンタの声が流れます。再生が始まらない場合は「▶ サンタの声をきく」を押します
 - 音声は WAV で再生でき、共有用の M4A（AAC）もダウンロードできます
 
@@ -30,7 +30,7 @@
 - Muse
 - ディスク空き容量10GB以上が目安です。モデル、依存関係、キャッシュに約8〜10GBかかります
 - Git、curl、Python 3.12、uv、ffmpeg（rubberband・loudnorm・silenceremove と AAC 対応）、flock（キュー用）
-- CPUで生成できます。1件あたり数分〜20分ほどが目安で、文の数や再生成の回数によって長くなります
+- CPUで生成できます。1件あたり数分〜20分ほどが目安です。文の数や再生成の回数で変わり、ジョブの既定期限は75分です
 
 ## 使い方
 
@@ -42,7 +42,7 @@
 ## 精度が高い書き方
 
 - **1文は20〜30文字がおすすめ**（上限40文字）
-- **全体は150文字前後がおすすめ**（上限200文字）
+- **全体は150文字前後がおすすめ**（上限200文字・20文）
 - 「。」「！」「？」「!」「?」「．」「…」と改行で区切って、1文ずつ生成します。「、」は文の途中に残ります
 - 「うん。」「はい！」のような短い相づちは前後の文と合わせると安定しやすくなります
 - 笑い声は「ホウホウホウ」と書いてください。「ホッホッホー」なども生成時にこの表記にそろえます
@@ -67,14 +67,35 @@
 python3.12 scripts/santa_generate.py --check --text 'ホウホウホウ！メリークリスマス！'
 ```
 
-導入後は UTF-8 のテキストファイルから生成できます。出力の WAV と同じ場所に M4A ができます。
+導入後は UTF-8 のテキストファイルから生成できます。
 
 ```bash
-python3.12 scripts/santa_generate.py --text-file letter.txt --out out/santa.wav
+python3.12 scripts/santa_generate.py --text-file letter.txt --out out/santa.wav \
+  --result-json out/santa-result.json
 ```
 
-声の設定は `$SANTA_HOME/voice.json` に保存でき、ピッチやフォルマントの聞き比べには
-`--rejoin-only` を使えます。導入、設定、キューの実装手順は [SKILL.md](SKILL.md) を参照してください。
+`--out` は出力の基準名です。成功時は `DONE <generation>` が表示されます。
+`out/santa.versions/<generation>/` に WAV、M4A、両形式の SHA-256 を記録した `manifest.json` が保存されます。
+`--result-json` には終了コード、理由、再試行の可否が記録されます。未評価の候補があり合格候補がない場合はコード2、全候補を評価して全落ちした場合はコード3です。
+
+声の設定は `$SANTA_HOME/voice.json` に保存できます。ピッチやフォルマントを聞き比べるときは、
+同じ `--out` と作業フォルダに加えて、別の出力基準名を `--preview-out` で指定します。
+
+```bash
+python3.12 scripts/santa_generate.py --rejoin-only --work-dir out/santa-work \
+  --out out/santa.wav --preview-out out/santa-preview.wav --formant preserved
+```
+
+プレビューの WAV と M4A は `out/santa-preview.previews/<generation>/` に保存されます。
+モデルのハッシュ検証、ASRの依存ロック、設定とキューの実装手順は [SKILL.md](SKILL.md) を参照してください。
+
+## テスト
+
+モデルを読み込まずに回帰テストを実行できます。音声ペアのテストでは合成したテスト波形と ffmpeg を使います。
+
+```bash
+python3.12 -B -m unittest discover -s tests -v
+```
 
 ## ライセンス
 

@@ -25,6 +25,9 @@ def load_wav_16k(path):
              "-ar", "16000", "-f", "f32le", "pipe:1"],
             stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise JobError("ASR 用の音声デコードがタイムアウトしました",
+                       reason="command_timeout", retryable=True) from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise JobError("ffmpeg で ASR 用の音声を読み込めません") from exc
     if not decoded.stdout:
